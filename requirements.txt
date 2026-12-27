@@ -1,0 +1,56 @@
+# The numbers are the oldest versions known to work.
+
+# Brain: every model is reached over plain HTTP, so no provider's own package is needed.
+requests>=2.32
+
+# Server
+fastapi>=0.115
+uvicorn>=0.30
+websockets>=13
+pydantic>=2.7
+python-multipart>=0.0.9      # voice recordings sent by the page and the phone
+httpx>=0.27
+cryptography>=43             # the laptop's certificate, which the phone pins
+psutil>=6
+
+# Voice
+SpeechRecognition>=3.17      # Google speech-to-text: free, no key
+webrtcvad-wheels>=2.0.14
+pyaudio>=0.2.14
+numpy>=1.26
+pygame>=2.5
+# Must be recent: Microsoft changes what its service accepts, and an old version goes silent
+# (HTTP 403 on every sentence). If Jarvis goes mute, upgrade this first.
+edge-tts>=7.3.1
+av>=12
+
+# Reading and searching
+ddgs>=9
+duckduckgo-search>=6
+beautifulsoup4>=4.12
+yt-dlp>=2025.1
+pymupdf>=1.24
+pypdf>=4
+pillow>=10
+dateparser>=1.2              # "in 5 minutes", "tomorrow at noon"
+apscheduler>=3.10,<4
+
+# Documents
+python-docx>=1.1
+python-pptx>=1.0
+
+# Windows: open windows and tabs, Google's on-screen summary
+pywin32>=306
+comtypes>=1.4
+
+# The laptop app (app/build.ps1)
+pywebview>=5
+pyinstaller>=6
+
+# Tests
+pytest>=8
+
+# Optional
+#   Bluetooth to the phone when there is no shared Wi-Fi:  winrt-runtime winrt-Windows.Devices.Bluetooth winrt-Windows.Devices.Bluetooth.Advertisement winrt-Windows.Devices.Bluetooth.GenericAttributeProfile winrt-Windows.Devices.Enumeration winrt-Windows.Devices.Radios winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Storage.Streams
+#   JARVIS_VOICE_ENGINE=gemini:  google-genai
+#   JARVIS_VOICE_ENGINE=pocket:  pocket-tts torch

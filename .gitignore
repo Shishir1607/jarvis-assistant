@@ -1,0 +1,67 @@
+# Secrets — never commit
+.env
+
+# Data: personal, large, and regenerable from the vault index
+data/memory.db
+data/memory.db-*
+data/trash/
+data/opened_pages.json
+data/calendar.json
+data/routines.json
+data/app_use.json
+data/home_city.json
+data/alarms/
+# The laptop's TLS private key: whoever holds it can impersonate Jarvis to the phone
+data/tls/
+data/ntfy_topic.txt
+# The key that lets the phone command the laptop from anywhere
+data/remote.json
+# Where the light strip was last seen, and its look before Jarvis
+data/wled.json
+data/wled-settings-backup.json
+# Phone turns already taken in
+data/synced.json
+tts_cache/
+*.mp3
+
+# Build output and caches
+__pycache__/
+*.pyc
+frontend/node_modules/
+frontend/dist/
+.code-review-graph/
+
+# Jarvis's own generated artifacts — drafts and prepared work are yours,
+# not source. Uncomment to version them if you ever want the history.
+# data/drafts/
+# data/prepared/
+
+# Audit trail of file operations — personal, not source
+data/filesystem.log
+
+# Database backups — personal data
+data/backups/
+
+# Built phone app (rebuild from mobile/)
+*.apk
+*.apk.json
+
+# Desktop app: its browser profile and the background server log
+data/desktop-profile/
+data/logs/
+data/brief_shown.json
+
+# Word and PowerPoint files Jarvis makes for sir
+documents/
+data/jokes.json
+
+# Built laptop app and its private browser profile
+Jarvis.exe
+data/app_profile/
+data/build_tmp/
+
+# Everything Jarvis writes while running is personal
+data/*
+!data/.gitkeep
+workspace/*
+!workspace/.gitkeep

@@ -1,0 +1,42 @@
+Jarvis (https://github.com/Shishir1607/jarvis-assistant)
+Copyright 2026 Shishir1607
+Licensed under the Apache License, Version 2.0: see LICENSE.
+
+Parts of this project are adapted from other people's work, listed here. Their licences are in the
+licenses/ folder.
+
+1. Open Ultron (https://github.com/codeWithNitish01/OpenUltron)
+   Copyright 2026 Nitish. Apache License 2.0: licenses/Apache-2.0.txt
+
+   Adapted and changed here:
+     tools/pilot.py
+     tools/voice_id.py
+     frontend/src/echo.js
+     phone/android/app/src/main/kotlin/com/jarvis/assistant/PilotService.kt
+     phone/android/app/src/main/kotlin/com/jarvis/assistant/PilotRules.kt
+   Ideas only, with new code: tools/pilot_cursor.py, tools/weather.py, phone/lib/commands.dart
+
+   From Open Ultron's own NOTICE:
+     Ultron (Open Ultron)
+     Copyright 2026 Nitish (https://github.com/codeWithNitish01)
+     This software is a derivative work based on OpenJarvis (https://github.com/open-jarvis/OpenJarvis),
+     used under the Apache License, Version 2.0.
+
+     OpenJarvis
+     Copyright The OpenJarvis Authors and contributors.
+     Developed at Hazy Research and the Scaling Intelligence Lab, Stanford University.
+     Authors: Jon Saad-Falcon, Avanika Narayan, Robby Manihani, Tanvir Bhathal, Herumb Shandilya,
+     Hakki Orhun Akengin, Gabriel Bo, Andrew Park, Matthew Hart, Caia Costello, Chuan Li,
+     Christopher Re and Azalia Mirhoseini.
+     Paper: "OpenJarvis: Personal AI, On Personal Devices", arXiv:2605.17172.
+
+2. OpenPhoneUse (https://github.com/joungminsung/OpenPhoneUse)
+   Copyright (c) 2026 joungminsung. MIT License: licenses/MIT-OpenPhoneUse.txt
+   Parts of PilotService.kt and PilotRules.kt, by way of Open Ultron.
+
+3. WeSpeaker ResNet34 speaker model, trained on VoxCeleb
+   (https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM), by the WeSpeaker authors.
+   Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/).
+   Not included here: it is downloaded, unmodified, only if voice recognition is set up.
+
+This project is not affiliated with or endorsed by any of them, nor by Marvel or Disney.
