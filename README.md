@@ -268,6 +268,8 @@ Useful logs, all in `data/logs/`: `server.log`, `access.log`, `activity.jsonl` (
 
 Jarvis is under the [Apache License 2.0](LICENSE): use it, change it and share it, but keep the credits.
 
+Built by [Shishir1607](https://github.com/Shishir1607) with [Claude Code](https://claude.com/claude-code).
+
 Using apps, knowing a voice and talking over him are adapted from
 [Open Ultron](https://github.com/codeWithNitish01/OpenUltron) (Apache License 2.0), and part of the phone code from
 [OpenPhoneUse](https://github.com/joungminsung/OpenPhoneUse) (MIT). [NOTICE](NOTICE) lists the files and everyone to
