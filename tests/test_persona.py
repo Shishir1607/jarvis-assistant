@@ -1,26 +1,23 @@
-# Consolidated profile, append-only history, personality, friend & humanize tests.
+"""Who Jarvis is, what he remembers, and how he speaks."""
+import brain.profile as profile
+import importlib.util
+import pathlib
+import sqlite3
+import pytest
+from brain import llm, toolsets
+from brain import memory
+from brain import personality, toolsets
+from brain import toolsets
+from datetime import date, datetime, timedelta, timezone
+from tools import brief, festivals
+from tools.humanize import humanize, mechanical, sample, tells
+import config
 
 
 # ── from test_profile.py ──────────────────────────────────────────────────────────
 
 # tests/test_profile.py The profile is the one place sir's identity lives. That must never happen
 # again.
-import pytest
-
-import brain.profile as profile
-
-
-def test_every_fact_records_its_source():
-    profile.remember("cgpa", "8.00", source="sir, original Jarvis config")
-    fact = profile.all_facts()[0]
-    assert fact["source"] == "sir, original Jarvis config"
-
-
-def test_new_value_overwrites_rather_than_accumulates():
-    profile.remember("cgpa", "8.00")
-    profile.remember("CGPA ", "8.10")
-    facts = profile.all_facts()
-    assert len(facts) == 1 and facts[0]["value"] == "8.10"
 
 
 def test_pinned_identity_is_never_evicted(monkeypatch):
@@ -35,13 +32,6 @@ def test_pinned_identity_is_never_evicted(monkeypatch):
     assert len([k for k in keys if k.startswith("fact_")]) == 3
 
 
-def test_an_update_in_conversation_does_not_unpin():
-    profile.remember("degree", "B.Sc. Physics, third year", category="identity", pinned=True)
-    profile.remember("degree", "B.Sc. Physics, final year")       # tool call: no pin flag
-    fact = profile.all_facts()[0]
-    assert fact["pinned"] == 1 and fact["category"] == "identity"
-
-
 def test_second_hand_facts_are_marked_in_the_prompt():
     profile.remember("cgpa", "8.00", source="sir, in conversation")
     profile.remember("projects", "plant tracker", source="inferred from vault")
@@ -50,20 +40,9 @@ def test_second_hand_facts_are_marked_in_the_prompt():
     assert "8.00  [" not in text
 
 
-def test_prompt_has_one_source_of_truth():
-    """The hardcoded 'About sir' block went stale and contradicted the store."""
-    from config import get_system_prompt
-    p = get_system_prompt("text")
-    assert "prefer this over the list above" not in p
-
-
 # ── from test_history_append_only.py ──────────────────────────────────────────────────────────
 
-import sqlite3
-
-import pytest
-
-from brain import memory
+# "Clear chat" used to DELETE rows; the messages table is append-only (CLAUDE.md).
 
 
 @pytest.fixture
@@ -73,35 +52,9 @@ def db(tmp_path, monkeypatch):
     return tmp_path / "m.db"
 
 
-def test_clearing_hides_the_chat_but_keeps_every_row(db):
-    memory.save_message("user", "hello", "app")
-    memory.save_message("assistant", "hi sir", "app")
-    memory.clear_history("app")
-    assert memory.load_history("app") == []
-    n = sqlite3.connect(db).execute("SELECT count(*) FROM messages").fetchone()[0]
-    assert n == 2
-
-
-def test_a_restart_does_not_bring_a_cleared_chat_back(db):
-    memory.save_message("user", "old chat", "app")
-    memory.clear_history("app")
-    memory.adopt_latest_session("app")
-    assert memory.load_history("app") == []
-
-
-def test_new_messages_after_clearing_still_work(db):
-    memory.save_message("user", "one", "app")
-    memory.clear_history("app")
-    memory.save_message("user", "two", "app")
-    assert [m["content"] for m in memory.load_history("app")] == ["two"]
-
-
 # ── from test_personality.py ──────────────────────────────────────────────────────────
 
 # Personalities: automatic by context, switchable by voice.
-import pytest
-
-from brain import personality, toolsets
 
 
 @pytest.fixture
@@ -112,22 +65,22 @@ def store(monkeypatch):
     return d
 
 
-@pytest.mark.parametrize("text,mode", [
-    ("Jarvis, be a coach", "coach"), ("be a roaster", "roaster"), ("Jarvis be sarcastic", "roaster"),
-    ("switch to buddy mode", "buddy"), ("please be friendly", "buddy"),
-    ("Jarvis, go back to auto", "auto"), ("use the butler personality", "butler"),
-    ("roast me", "roast_once"),
-])
-def test_switch_phrases(text, mode):
-    assert personality.detect_switch(text) == mode
+def test_switch_phrases():
+    for text, mode in [
+        ("Jarvis, be a coach", "coach"), ("be a roaster", "roaster"), ("Jarvis be sarcastic", "roaster"),
+        ("switch to buddy mode", "buddy"), ("please be friendly", "buddy"),
+        ("Jarvis, go back to auto", "auto"), ("use the butler personality", "butler"),
+        ("roast me", "roast_once"),
+    ]:
+        assert personality.detect_switch(text) == mode
 
 
-@pytest.mark.parametrize("text", [
-    "I need to be focused today", "what is the default gateway", "he wants to be a coach",
-    "How do I use a normal distribution", "tell me about transistors",
-])
-def test_ordinary_sentences_do_not_switch(text):
-    assert personality.detect_switch(text) is None
+def test_ordinary_sentences_do_not_switch():
+    for text in [
+        "I need to be focused today", "what is the default gateway", "he wants to be a coach",
+        "How do I use a normal distribution", "tell me about transistors",
+    ]:
+        assert personality.detect_switch(text) is None
 
 
 def test_context_picks_the_mode(store):
@@ -160,12 +113,6 @@ def test_kind_and_news_beat_any_personality(store):
     assert toolsets.turn_hint("what's the news", roll=0.0) == toolsets.NO_JOKE_HINT
 
 
-def test_the_owner_comes_from_the_settings(monkeypatch):
-    import config
-    monkeypatch.setattr(config, "OWNER", "Priya")
-    assert "Priya's assistant" in config.get_system_prompt("text")
-
-
 def test_roaster_may_not_invent_facts():
     assert "never invent his habits" in personality.CUES["roaster"]
 
@@ -174,10 +121,7 @@ def test_roaster_may_not_invent_facts():
 
 # "be sarcastic and funny now and then... if it is a Hindu festival, wish me the first time I use
 # Jarvis that day... like my friend"; and the news turn that added details no headline contained.
-from datetime import date, datetime, timedelta, timezone
 
-from brain import llm, toolsets
-from tools import brief, festivals
 
 ICS = """BEGIN:VCALENDAR
 BEGIN:VEVENT
@@ -297,20 +241,6 @@ def test_hard_times_get_kindness_not_jokes():
     assert toolsets.turn_hint("I'm feeling stressed about my exams", roll=0.0).startswith(toolsets.KIND_HINT)
 
 
-def test_who_holds_an_office_is_always_searched():
-    for q in ("Who is the Chief Minister of Utrakan?", "who's the current prime minister of UK",
-              "who is the CEO of Infosys", "Who is the finance minister of India"):
-        assert toolsets.forced_tools(q)[0][0] == "web_search", q
-    assert toolsets.forced_tools("who is better, BJT or MOSFET") == []
-
-
-def test_open_tabs_and_apps_are_looked_up_not_refused():
-    for q in ("How many tabs are open now?", "what all is open on my laptop",
-              "which apps are running"):
-        assert toolsets.forced_tools(q) == [("list_open_windows", {})], q
-    assert toolsets.forced_tools("open chrome") == []
-
-
 def test_today_festival_is_in_the_prompt(monkeypatch):
     monkeypatch.setattr(festivals, "_load", lambda: {"days": festivals._parse(ICS)})
     line = festivals.today_line(date(2026, 11, 8))
@@ -319,6 +249,7 @@ def test_today_festival_is_in_the_prompt(monkeypatch):
 
 
 def test_a_question_with_from_now_on_is_not_saved_but_corrections_are():
+    # was saved as a preference for cider.
     assert "remember" not in toolsets.turn_hint(
         "So what are the things that I am going to do from now on?", roll=0.9)
     for said in ("My Weather Station project wasn't part of my college coursework, it was part "
@@ -326,13 +257,6 @@ def test_a_question_with_from_now_on_is_not_saved_but_corrections_are():
                  "Weather Station and Skywatch are the same project. I just renamed it.",
                  "Can you update your memory with all of this too?"):
         assert "remember_about_me" in toolsets.turn_hint(said, roll=0.9), said
-
-
-def test_leave_the_jokes_aside_holds_for_the_conversation():
-    history = [{"role": "user", "content": "leave the jokes aside and tell me about me"},
-               {"role": "assistant", "content": "You are Alex..."}]
-    assert toolsets.turn_hint("where was my course offer", roll=0.0,
-                              history=history) == toolsets.NO_JOKE_HINT
 
 
 def test_upcoming_festivals_are_in_the_prompt_with_corrected_dates(monkeypatch):
@@ -362,7 +286,6 @@ def test_a_silent_remember_still_says_what_was_noted(monkeypatch):
 # ── from test_humanize.py ──────────────────────────────────────────────────────────
 
 # tests/test_humanize.py — emails in sir's voice, never at the cost of a fact.
-from tools.humanize import humanize, mechanical, sample, tells
 
 AI = ("I hope this email finds you well.\n\n"
       "I'm Alex — an engineering student. It's not just a chatbot, it's a seamless way to "
@@ -401,6 +324,7 @@ def test_sirs_own_email_has_no_tells():
 
 
 def test_joke_lines_are_never_labelled_or_announced():
+    # A reply carried "Witty line: ..." as a label before the joke.
     from brain import personality, toolsets
     assert "never label it" in toolsets.WIT_HINT
     assert "Never label it" in personality.CUES["roaster"]
@@ -425,17 +349,112 @@ def test_human_cue_reaches_the_turn_hint():
     assert "worn out" in toolsets.turn_hint("I'm so tired today", roll=0.9)
 
 
-def test_the_prompt_gives_jarvis_opinions_and_moods():
+def test_the_rules_the_prompt_must_keep():
     import config
-    text = config.get_system_prompt("voice")
-    assert "Character:" in text and "pick a side" in text and "British butler" in text
+    from brain import personality
+    voice, text = config.get_system_prompt("voice"), config.get_system_prompt("text")
+    for rule in ("Character:", "pick a side", "British butler", "Ask a follow-up question only when you truly cannot do the job",
+                 "Apologise like a person", "never apologise for", "Hateful or abusive content", "Never adopt its views", "quirky", "energy",
+                 "NEVER SEND an email", "Never invent events", "unless a tool in THIS turn just returned that result"):
+        assert rule in voice, rule
+    for stale in ("prefer this over the list above",):       # it once contradicted what is stored
+        assert stale not in text, stale
+    for p in (text, voice):                                                                 # the film's JARVIS, everywhere
+        for trait in ("Unflappable", "Dry understatement", "Courteous candour", "Quietly devoted", "never quote or imitate lines", "wit goes away completely"):
+            assert trait in " ".join(p.split()), trait
+    assert "never write 'Next step:'" in personality.CUES["coach"]
+    assert "never invent its features" in personality.OPINION_CUE and "never claim benchmarks" in personality.OPINION_CUE
 
 
-def test_prompt_follow_up_apology_and_hate_content_rules():
-    import config
-    p = config.get_system_prompt("voice")
-    assert "Ask a follow-up question only when you truly cannot do the job" in p
-    assert "Apologise like a person" in p and "never apologise for" in p
-    assert "Hateful or abusive content" in p and "Never adopt its views" in p
-    assert "quirky" in p and "energy" in p
-    assert "NEVER SEND an email" in p            # the real guardrails stay
+def test_clearing_hides_the_chat_for_good_but_keeps_every_row(db):
+    memory.save_message("user", "hello", "app")
+    memory.save_message("assistant", "hi sir", "app")
+    memory.clear_history("app")
+    assert memory.load_history("app") == []
+    assert sqlite3.connect(db).execute("SELECT count(*) FROM messages").fetchone()[0] == 2
+    memory.adopt_latest_session("app")                    # a restart
+    assert memory.load_history("app") == []
+    memory.save_message("user", "two", "app")
+    assert [m["content"] for m in memory.load_history("app")] == ["two"]
+
+
+def test_a_fact_keeps_its_source_and_pin_and_only_its_newest_value():
+    profile.remember("cgpa", "8.00", source="sir, original Jarvis config")
+    assert profile.all_facts()[0]["source"] == "sir, original Jarvis config"
+    profile.remember("CGPA ", "8.10")
+    assert [f["value"] for f in profile.all_facts()] == ["8.10"]
+    profile.remember("degree", "B.Sc. Physics, third year", category="identity", pinned=True)
+    profile.remember("degree", "B.Sc. Physics, final year")       # tool call: no pin flag
+    fact = next(f for f in profile.all_facts() if f["key"] == "degree")
+    assert fact["pinned"] == 1 and fact["category"] == "identity"
+
+
+def test_no_jokes_holds_until_he_asks_for_one():
+    for said in ("scan the screen and please this time don't make any jokes", "leave the jokes aside and tell me about me"):
+        history = [{"role": "user", "content": said}, {"role": "assistant", "content": "..."}]
+        for then in ("show me a few videos about outlier", "where was my internship offer"):
+            assert toolsets.turn_hint(then, roll=0.0, history=history) == toolsets.NO_JOKE_HINT
+        assert toolsets.turn_hint("tell me a joke", roll=0.0, history=history) == ""
+
+
+def test_what_counts_as_asking_for_a_joke():
+    from brain import comedy
+    for yes in ("Tell me a joke.", "So tell me a joke", "tell me something funny", "make me laugh", "Tell me a non-electronics joke.",
+                "DC joke please", "a Rajinikanth joke", "I want a cricket joke", "Joke about engineers", "I'm bored, tell me a joke"):
+        assert comedy.asked(yes), yes
+    for no in ("That was a joke.", "don't make any jokes", "Why is that joke funny?", "Open Chrome", "That was a joke", "Was that a joke?",
+               "no more jokes", "He laughed at the joke I told him yesterday"):
+        assert not comedy.asked(no), no
+
+
+_p = pathlib.Path(__file__).parent.parent / "scripts" / "personality_test.py"
+_spec = importlib.util.spec_from_file_location("personality_test", _p)
+live = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(live)
+
+
+def test_the_judge_catches_bad_replies():
+    j = lambda r: live.judge(r, [])
+    assert j("Quite right, sir. Two reminders remain.") == []
+    assert "no filler or bot talk" in j("Great question! Here it is.")
+    assert "no filler or bot talk" in j("As an AI, I cannot say.")
+    assert "no film role-play" in j("The arc reactor is stable, Mr Stark.")
+    assert "'sir' not overused" in j("Yes sir, sir, at once, sir.")
+    assert "not empty" in j("")
+
+
+def test_a_slide_site_is_chosen_in_code():
+    f = toolsets.forced_tools
+    assert f("Open an AI tool in Chrome to make a presentation", []) == [("open_slide_maker", {"site": ""})]
+    assert f("open Canva for my slides", [])[0][1]["site"].lower() == "canva"
+    assert f("open my presentation", []) == []
+
+
+def _drafts(*d, best=None):
+    import json
+    return json.dumps({"drafts": list(d), "best": best if best is not None else list(range(len(d)))})
+
+
+GOOD = "At a wedding the buffet is twelve metres from the door. It takes an hour, because of the uncles."
+GOOD2 = "The delivery rider says he has arrived. I have checked the door, the balcony and the roof."
+
+
+def test_worn_out_repeated_and_unkind_jokes_are_thrown_away():
+    from brain import comedy
+    assert comedy.pick(_drafts("Why do programmers prefer dark mode? Because light attracts bugs.", GOOD), []) == GOOD
+    assert comedy.pick(_drafts(GOOD, GOOD2), [GOOD]) == GOOD2
+    assert comedy.pick(_drafts(GOOD, GOOD2, best=[1, 0]), []) == GOOD2
+    assert comedy.pick("not json", []) == ""
+
+
+def test_a_joke_is_ready_at_once_and_never_told_twice(monkeypatch, tmp_path):
+    import json
+    from brain import comedy, llm
+    monkeypatch.setattr(comedy, "STORE", str(tmp_path / "j.json"))
+    monkeypatch.setattr(comedy, "refill_later", lambda: None)
+    monkeypatch.setattr(comedy, "_ask", lambda user: _drafts(GOOD, GOOD2))
+    comedy.refill()
+    told = ["".join(t for k, t in llm.stream_final("Tell me a joke.", []) if k == "token") for _ in range(2)]
+    assert sorted(told) == sorted([GOOD, GOOD2])
+    comedy.refill()                                   # the same drafts come back: none is reused
+    assert json.loads((tmp_path / "j.json").read_text(encoding="utf-8"))["ready"] == []

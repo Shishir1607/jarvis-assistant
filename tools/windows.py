@@ -417,7 +417,12 @@ def close_target(target: str) -> str:
 
     # ── a site: close just its tab ─────────────────────────────────────────────
     site = text.replace(" tab", "").strip()
-    if site in _SITES or text.endswith(" tab"):
+    # LinkedIn, Claude or ChatGPT may be an app of its own, and "close LinkedIn" saw only tabs
+    own = site in _SITES and not text.endswith(" tab") and [
+        w for w in all_w if w["proc"].removesuffix(".exe") == site.replace(" ", "") and w["proc"] not in _BROWSERS]
+    if own and (re.search(r"\bapp\b", target, re.I) or not any(w["proc"] in _BROWSERS and _has(w["title"], site) for w in all_w)):
+        all_w = own                                       # closed as an app, below, and his tab is left alone
+    elif site in _SITES or text.endswith(" tab"):
         tabs = [w for w in all_w if w["proc"] in _BROWSERS and _has(w["title"], site)]
         if not tabs:
             from tools import my_tabs

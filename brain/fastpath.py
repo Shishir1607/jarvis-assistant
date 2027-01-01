@@ -70,6 +70,9 @@ def handle(user_input: str):
     from tools.wled import wanted
     if wanted(text):                      # "Start following the music" is for his lights, not an app
         return None
+    # "Open the LinkedIn app in my laptop", and "WhatsApp and my laptop" as speech writes it
+    text = re.sub(r"^(.*\b(?:open|launch|start)\b.+?)\s+(?:in|on|and|from)\s+(?:my|the|this)\s+(?:laptop|computer|pc)(?=\W*$)", r"\1", text, flags=re.I)
+    text = re.sub(r"^(.*\b(?:open|launch|start)\s+(?:up\s+)?(?:the\s+|my\s+)?(?!any\b|an?\b|some\b|this\b|that\b|same\b)[\w.+-]+(?:\s[\w.+-]+)?)\s+app(?:lication)?(?=\W*$)", r"\1", text, flags=re.I)
     m = _OPEN.match(text)
     if m and re.search(r"\s(?:and|then)\s|,", m.group(1)):
         parts = [re.sub(r"^(?:the|my)\s+", "", p.strip(" .!?"), flags=re.I)

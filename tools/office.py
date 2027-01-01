@@ -142,6 +142,45 @@ def _finish(path: str, plan: dict, what: str) -> str:
             + "It is a first draft: say that he should check the facts before using it.")
 
 
+_LAST = re.compile(r"^\W*(?:(?:hey|ok|okay) )?(?:jarvis\W+)?(?:please )?(?:(?:can|could|will) you )?(?:open|show(?: me)?|bring up|where is|where'?s) (?:the |that |my |this )?(?:last |latest |new )?"
+                   r"(?P<kind>word (?:document|doc|file)|document|doc|docx|powerpoint|presentation|ppt|slides|deck)(?: (?:that )?(?:you|u) (?:just )?(?:made|created|wrote|did|prepared)(?: for me)?)?(?: again)?(?: please| now| sir)*\W*$", re.I)
+
+
+def wanted(text: str):
+    """"Open the document you made": the newest one of that kind, or None when it is not about these."""
+    m = _LAST.match((text or "").strip()) if len(text or "") < 100 else None
+    return ("open", "pptx" if re.search("power|pres|ppt|slide|deck", m["kind"], re.I) else "docx") if m else None
+
+
+def reply(want) -> str:
+    try:
+        mine = [os.path.join(OUT_DIR, n) for n in os.listdir(OUT_DIR) if n.endswith("." + want[1]) and not n.startswith("~")]
+    except OSError:
+        mine = []
+    if not mine:
+        return f"I haven't made a {'presentation' if want[1] == 'pptx' else 'Word document'} yet, sir. Tell me what it should be about."
+    path = max(mine, key=os.path.getmtime)
+    name = os.path.splitext(os.path.basename(path))[0]
+    if os.getenv("JARVIS_OPEN_SITES", "1") != "0":
+        try:
+            os.startfile(path)
+        except OSError:
+            return f"{name} is in Jarvis's documents folder, sir, but it wouldn't open."
+    return f"Opening {name}, sir."
+
+
+def spoken(result: str) -> str:
+    """What was really made and where, as he should hear it, from the tool's own words; '' for anything else."""
+    m = re.match(r"MADE: (?P<what>.+?) '(?P<title>.*?)' saved as (?P<path>.+?\.(?:docx|pptx))\.(?P<open> It is open)?", result or "", re.S)
+    if not m:
+        return re.sub(r"^NOT MADE: (.)", lambda x: "I haven't made it, sir: " + x[1], result).split(" Ask sir")[0].replace(" sir ", " you ") if (result or "").startswith("NOT MADE") else ""
+    gaps = re.search(r"(\d+) places are marked", result)
+    kind = "a PowerPoint" if m["path"].endswith("pptx") else "a Word document"
+    where = "It's open on the laptop now" if m["open"] else "Say \"open the document\" to see it"
+    return (f"I've made {kind} called {m['title']}, sir. {where}, and it's kept in Jarvis's documents folder."
+            + (f" {gaps[1]} places are marked for you to fill in." if gaps and gaps[1] != "0" else "") + " It's a first draft, so check the facts before you use it.")
+
+
 def create_document(topic: str, details: str = "", source_file: str = "", sections="") -> str:
     if not _asked_for_it():
         return _refusal()

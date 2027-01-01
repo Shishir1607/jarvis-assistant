@@ -69,6 +69,18 @@ def _named(table: dict, text: str):
     return None
 
 
+def _only_filler(text: str, name: str) -> bool:
+    """Whether what is left of [text] around a known [name] says nothing: "gmail please", not "google pay"."""
+    left = re.sub(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", " ", text, count=1)
+    return all(w in _FILLER for w in re.findall(r"[a-z0-9]+", left))
+
+
+_FILLER = set("""a an and at for from go google home homepage in inbox into it jarvis launch main me my new now of on open our page
+please quickly screen show site sir start tab the this to up web webpage website window with www com""".split())
+
+
+# Searches run in Python, never through cmd.exe: the target name is only ever
+# compared against directory entries, so no text can be executed (25 Oct 2026).
 _SEARCH_ROOTS = [os.path.expanduser("~"), "D:\\"]
 # Modern apps (Arduino IDE 2.x, VS Code, Discord, Slack) install to
 # AppData\Local\Programs, not Program Files. The old roots missed them so
@@ -292,6 +304,8 @@ def _open_target(target: str) -> str:
         _open(hit[1])
         return f"Opening {hit[0]} folder."
     hit = None if is_folder else _named(KNOWN_APPS, text)
+    if hit and not _only_filler(text, hit[0]):           # "Open Google Pay" opened google.com
+        hit = None
     if hit:
         _open(hit[1])
         return f"Opening {hit[0]}." if _URL.match(hit[1]) else f"Launching {hit[0]}."

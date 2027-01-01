@@ -10,7 +10,8 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
-import 'commands.dart' show routineKey;
+import 'brief.dart';
+import 'commands.dart' show Phone, routineKey;
 import 'remote.dart';
 
 const _groq = 'https://api.groq.com/openai/v1';
@@ -64,6 +65,24 @@ bool isSecret(String key, String value) =>
     RegExp(r'pass ?w(?:or)?d|passcode|passphrase|\botp\b|\bcvv\b|\bpin\b(?! ?code)|(?:card|account|aadhaa?r) (?:number|no)\b', caseSensitive: false)
         .hasMatch(key.replaceAll('_', ' ')) ||
     RegExp(r'\b\d(?:[ -]?\d){12,18}\b').hasMatch(value);
+
+/// Work only the laptop can do, asked of the phone alone: a model said "Cinema mode is now active".
+final _follow = RegExp(r"\b(?:lights?|leds?|strip|wled)\b.{0,20}\b(?:follow|sync|match|react)\w*\b.{0,20}\b(?:screen|videos?|movie|film|music|songs?|audio)\b"
+    r"|^\W*(?:start |keep )?follow(?:ing)? (?:the |my )?(?:screen|video|music|audio)\W*$", caseSensitive: false);
+const needsLaptop = "Only the laptop can do that, sir, and I can't reach it just now. I'm looking for it; ask me again when I say it's awake.";
+bool laptopOnly(String text) => text.length < 120 && _follow.hasMatch(text);
+
+/// A reply that says something was switched, set or opened. By himself on the phone, a model can do none of it.
+final _done = RegExp(r"\b(?:lights?|leds?|strip|mode|volume|brightness|screen|youtube|wled)\b[^.?!]{0,30}\b(?:is|are|has been|have been) (?:now|already) (?:active|activated|on|off|set|enabled|open|opened|following|synced|playing)\b"
+    r"|\b(?:lights?|leds?|strip|volume|brightness|window|whatsapp|chrome|youtube|laptop|music|timer|stopwatch)\b[^.?!]{0,30}\b(?:has|have) been (?:changed|set|adjusted|switched|turned|opened|closed|started|stopped|paused|updated|dimmed)\b"
+    r"|\bwhatsapp(?: window)? (?:is|has) (?:now )?open"
+    r"|\bI(?:'ve|’ve| have) (?:now |just )?(?:set|opened|turned|switched|started|activated|enabled|changed|closed|dimmed) (?:the |your |up )?(?:\w+ )?(?:lights?|leds?|strip|mode|volume|brightness|youtube|laptop|wled|screen)\b", caseSensitive: false);
+bool falseClaim(String reply) => _done.hasMatch(reply);
+
+/// "Your alarm is set" from a model that set nothing. Alarms are set in code (alarm_clock.dart).
+final _rings = RegExp(r"\b(?:alarm|reminder|timer)s?\b[^.?!]{0,40}\b(?:is|are|has been|have been) (?:now )?set\b|\b(?:I(?:'ve|’ve| have)) (?:now |just )?set (?:an?|the|your) (?:\S+ ){0,3}(?:alarm|reminder|timer)\b|^\W*(?:alarm|reminder|timer) set\b", caseSensitive: false);
+const noAlarm = 'I have not set anything, sir. Say it with the time, like "set an alarm for 7 AM".';
+bool claimsAlarm(String reply) => _rings.hasMatch(reply);
 
 class Solo {
   Solo._();
@@ -134,7 +153,7 @@ class Solo {
       case 'taken':
         return '"$say" already means something to me, sir. Please choose another phrase.';
       case 'bad':
-        return "I can't do all of that by myself on the phone, sir. A routine here can use the torch, volume, timers, music, the lights and your apps. With the laptop on, I can do more.";
+        return "I can't do all of that by myself on the phone, sir. A routine here can use the torch, volume, timers, alarms, music, the lights and your apps. With the laptop on, I can do more.";
       case 'drop':
         final had = _routines.remove(key) != null;
         await save();
@@ -149,6 +168,12 @@ class Solo {
     return all.isEmpty ? 'You have no routines yet, sir. Try: when I say movie time, volume 40 and open YouTube.' : 'Your routines, sir. ${all.join('. ')}.';
   }
 
+  /// The morning brief, from what this phone can reach and what the laptop left here.
+  Future<String> morning() async {
+    await load();
+    return brief(place: _data['place'] as Map?, plans: _data['plans'] as Map?, reminders: reminders, battery: await Phone.instance.battery());
+  }
+
   /// Hand the laptop what happened here; [post] is the connection to it.
   Future<void> sync(Future<dynamic> Function(Map<String, dynamic> body) post) async {
     await load();
@@ -157,6 +182,9 @@ class Solo {
     final taken = (r['taken'] as List).toSet();
     outbox.removeWhere((i) => taken.contains(i['id']));
     _data['facts'] = (r['facts'] ?? facts).toString();
+    // For the brief. Missing when the laptop could not look just then: what is here stays.
+    if (r['place'] is Map) _data['place'] = r['place'];
+    if (r['plans'] is Map) _data['plans'] = {...r['plans'] as Map, 'seen': DateTime.now().toIso8601String()};
     await save();
   }
 
@@ -176,6 +204,12 @@ class Solo {
   /// One turn. Tells [emit] what the laptop's chat socket would.
   Future<void> ask(String text, void Function(Map<String, dynamic>) emit, {http.Client? client}) async {
     await load();
+    if (laptopOnly(text)) {
+      await note(text, needsLaptop);
+      emit({'type': 'token', 'text': needsLaptop});
+      emit({'type': 'done'});
+      return;
+    }
     final c = client ?? http.Client();
     final messages = <Map<String, dynamic>>[
       {'role': 'system', 'content': soloPrompt(DateTime.now(), facts, laptop)},
@@ -184,7 +218,7 @@ class Solo {
       {'role': 'user', 'content': text},
     ];
     try {
-      var reply = '';
+      var reply = '', rang = false;
       for (var round = 0; round < 4 && reply.isEmpty; round++) {
         final msg = await _complete(c, messages);
         final calls = msg['tool_calls'] as List? ?? const [];
@@ -195,11 +229,15 @@ class Solo {
         messages.add({'role': 'assistant', 'content': msg['content'] ?? '', 'tool_calls': calls});
         for (final call in calls) {
           final name = call['function']['name'].toString();
+          // Talking of one that was there already is no claim either.
+          if (name == 'set_reminder') rang = true;
           emit({'type': 'tool', 'tool': name});
           messages.add({'role': 'tool', 'tool_call_id': call['id'], 'content': run(name, call['function']['arguments'].toString())});
         }
       }
       if (reply.isEmpty) reply = "I couldn't finish that one, sir. Please ask again.";
+      if (falseClaim(reply)) reply = needsLaptop;
+      if (!rang && claimsAlarm(reply)) reply = noAlarm;
       _said('user', text);
       _said('assistant', reply);
       await save();

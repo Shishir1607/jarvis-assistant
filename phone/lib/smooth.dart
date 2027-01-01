@@ -12,7 +12,7 @@ import 'package:flutter/scheduler.dart';
 
 import 'api.dart';
 
-const kVersion = '3.5.6'; // the same as pubspec.yaml (checked by a test)
+const kVersion = '3.5.14'; // the same as pubspec.yaml (checked by a test)
 
 class Smooth {
   Smooth._();

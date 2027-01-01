@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.content.ActivityNotFoundException
+import android.app.AlarmManager
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
@@ -26,6 +28,7 @@ class MainActivity : FlutterActivity() {
             try {
                 if (call.method == "install") return@setMethodCallHandler updater.install(call.argument("text") ?: "", result)
                 if (call.method == "fly") return@setMethodCallHandler fly(call.argument("text") ?: "", call.argument("key") ?: "", result)
+                if (call.method == "alarm") return@setMethodCallHandler result.success(setAlarm(call.argument<Int>("n") ?: 0, call.argument<String>("text") ?: "", call.argument<List<Int>>("days") ?: emptyList()))
                 result.success(act(call.method, call.argument<Int>("n") ?: 0, call.argument<String>("text") ?: ""))
             } catch (e: Exception) {
                 result.error("phone", e.javaClass.simpleName, null)
@@ -64,6 +67,11 @@ class MainActivity : FlutterActivity() {
                 .putExtra(AlarmClock.EXTRA_MESSAGE, "Jarvis").putExtra(AlarmClock.EXTRA_SKIP_UI, true))
             true
         }
+        "next" -> (getSystemService(Context.ALARM_SERVICE) as AlarmManager).nextAlarmClock?.let {
+            listOf(it.triggerTime, if (it.showIntent?.creatorPackage == packageName) 1 else 0)
+        }
+        "alarms" -> { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)); true }
+        "unalarm" -> alarmOff(n)
         "apps" -> packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .filter { it.activityInfo.packageName != packageName }
             .map { listOf(it.loadLabel(packageManager).toString(), it.activityInfo.packageName) }
@@ -86,6 +94,28 @@ class MainActivity : FlutterActivity() {
             PilotRoute("https://api.groq.com/openai/v1/chat/completions", key, JSONObject().put("model", model).put("reasoning_effort", effort).put("max_tokens", 900).put("temperature", 0.1))
         }
         thread(isDaemon = true) { val said = pilot.fly(request, routes); runOnUiThread { result.success(said) } }
+    }
+
+    /** One alarm in the phone's own Clock app, [n] minutes after midnight; [days] as Android counts them (Sunday = 1). */
+    private fun setAlarm(n: Int, label: String, days: List<Int>): Boolean {
+        val ask = Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, n / 60).putExtra(AlarmClock.EXTRA_MINUTES, n % 60)
+            .putExtra(AlarmClock.EXTRA_MESSAGE, label).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+        if (days.isNotEmpty()) ask.putIntegerArrayListExtra(AlarmClock.EXTRA_DAYS, ArrayList(days))
+        startActivity(ask)
+        return true
+    }
+
+    /** -1 the next alarm, -2 all of them, else the one at [n] minutes. A clock that cannot do it shows its list instead. */
+    private fun alarmOff(n: Int): Boolean {
+        val ask = Intent(AlarmClock.ACTION_DISMISS_ALARM).putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, when (n) {
+            -1 -> AlarmClock.ALARM_SEARCH_MODE_NEXT
+            -2 -> AlarmClock.ALARM_SEARCH_MODE_ALL
+            else -> AlarmClock.ALARM_SEARCH_MODE_TIME
+        })
+        if (n >= 0) ask.putExtra(AlarmClock.EXTRA_HOUR, n / 60).putExtra(AlarmClock.EXTRA_MINUTES, n % 60).putExtra(AlarmClock.EXTRA_IS_PM, n >= 720)
+        return try { startActivity(ask); true } catch (e: ActivityNotFoundException) {
+            startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)); false
+        }
     }
 
     private fun level() = Math.round(100f * audio.getStreamVolume(AudioManager.STREAM_MUSIC) / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))

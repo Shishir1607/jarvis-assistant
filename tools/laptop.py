@@ -22,7 +22,7 @@ _LEAD = r"^\W*(?:(?:hey|ok|okay) )?(?:jarvis\W+)?(?:please )?(?:(?:can|could) yo
 _END = r"(?: (?:right )?now| currently| please| left| jarvis| sir)*\W*$"
 _MY = r"(?:the |my |this |your )?(?:laptop'?s? |computer'?s? |pc'?s? |system'?s? )?"
 _RX = [
-    ("battery", re.compile(_LEAD + r"(?:(?:what(?:'s|s| is)|how(?:'s|s| is)|how much) )?" + _MY + r"(?:battery|charge)(?: (?:level|percentage|percent|status|life))?(?: (?:do i have|is left|is there|on (?:my|the|this) (?:laptop|computer|pc)|have i got|is remaining|remaining))*" + _END, re.I)),
+    ("battery", re.compile(_LEAD + r"(?:(?:what(?:'s|s| is)|how(?:'s|s| is)|how much) )?" + _MY + r"(?:battery|charge)(?: (?:level|percentage|percent|status|life))?(?: (?:do i have|is left|is there|(?:on|in|of|for) (?:my|the|this) (?:laptop|computer|pc)|have i got|is remaining|remaining))*" + _END, re.I)),
     ("battery", re.compile(_LEAD + r"is " + _MY + r"(?:laptop |battery )?(?:charging|plugged in)" + _END, re.I)),
     ("memory", re.compile(_LEAD + r"(?:(?:what(?:'s|s| is)|how much|which (?:app|program)s?(?: is| are)?) )(?:using )?" + _MY + r"(?:most (?:of )?(?:my |the )?)?(?:memory|memories|ram)\b.{0,70}$", re.I)),
     ("status", re.compile(_LEAD + r"(?:(?:what(?:'s|s| is)|how(?:'s|s| is)) )?" + _MY + r"(?:(?:laptop|computer|pc|system) (?:status|health|stats|doing)|(?:cpu|processor)(?: usage| use| load)?|(?:laptop|computer|pc|system) check)" + _END, re.I)),
@@ -122,27 +122,47 @@ def status() -> str:
             + (f" The battery is at {round(b.percent)} percent{', plugged in' if b.power_plugged else ''}." if b else ""))
 
 
-def startup() -> str:
+_RUN = r"Software\Microsoft\Windows\CurrentVersion"
+
+
+def startup_rows() -> list:
+    """[{id, name, on, all}]: what starts with Windows, its switch in Task Manager, and whether it is for all users."""
     import winreg as r
-    on, off = [], []
-    base = r"Software\Microsoft\Windows\CurrentVersion"
+    out = []
     for hive in (r.HKEY_CURRENT_USER, r.HKEY_LOCAL_MACHINE):
         try:
-            with r.OpenKey(hive, base + r"\Run") as k:
+            with r.OpenKey(hive, _RUN + r"\Run") as k:
                 names = [r.EnumValue(k, i)[0] for i in range(r.QueryInfoKey(k)[1])]
         except OSError:
             continue
-        for n in names:
+        for raw in names:
             ok = True
             try:                                    # Task Manager's switch: an odd first byte is off
-                with r.OpenKey(hive, base + r"\Explorer\StartupApproved\Run") as a:
-                    ok = r.QueryValueEx(a, n)[0][0] % 2 == 0
+                with r.OpenKey(hive, _RUN + r"\Explorer\StartupApproved\Run") as a:
+                    ok = r.QueryValueEx(a, raw)[0][0] % 2 == 0
             except OSError:
                 pass
-            n = {"rtkauduservice": "Realtek Audio", "securityhealth": "Windows Security", "wavessvc": "Waves Audio"}.get(n.lower(), n)
+            n = {"rtkauduservice": "Realtek Audio", "securityhealth": "Windows Security", "wavessvc": "Waves Audio"}.get(raw.lower(), raw)
             n = re.sub(r"_[0-9A-F]{16,}$|\.exe$", "", n, flags=re.I)
             n = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", n).strip()
-            (on if ok else off).append(n)
+            out.append({"id": raw, "name": n, "on": ok, "all": hive == r.HKEY_LOCAL_MACHINE})
+    return out
+
+
+def set_startup(ident: str, on: bool) -> bool:
+    """Task Manager's own switch for one of his startup apps; True once it reads back as asked."""
+    import winreg as r
+    try:
+        with r.CreateKeyEx(r.HKEY_CURRENT_USER, _RUN + r"\Explorer\StartupApproved\Run", 0, r.KEY_SET_VALUE) as k:
+            r.SetValueEx(k, ident, 0, r.REG_BINARY, (b"\x02" if on else b"\x03") + b"\x00" * 11)
+    except OSError:
+        return False
+    return any(x["id"] == ident and not x["all"] and x["on"] == on for x in startup_rows())
+
+
+def startup() -> str:
+    rows = startup_rows()
+    on, off = [x["name"] for x in rows if x["on"]], [x["name"] for x in rows if not x["on"]]
     if not on:
         return "Nothing in the usual startup list is switched on, sir."
     on = sorted(set(on), key=str.lower)

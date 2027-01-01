@@ -124,6 +124,7 @@ class Link {
 
   /// Find a laptop on the current Wi-Fi. With [pinned] only ours is accepted.
   Future<Laptop?> discover({bool pinned = true, Duration wait = const Duration(seconds: 3)}) async {
+    if (finderForTest != null) return finderForTest!(wait);
     final want = pinned ? pinnedFp : null;
     RawDatagramSocket sock;
     try {
@@ -166,6 +167,9 @@ class Link {
     return found;
   }
 
+  @visibleForTesting
+  Future<Laptop?> Function(Duration wait)? finderForTest;
+
   // ── choosing a link ─────────────────────────────────────────────────────────
   bool _bleTried = false;
   DateTime _lastBle = DateTime.fromMillisecondsSinceEpoch(0);
@@ -173,10 +177,14 @@ class Link {
   /// Wi-Fi first, then the internet relay, then Bluetooth; failing all, the phone on its
   /// own. Sets [mode] and [reason].
   ///
-  /// [idle] is waited for before moving, so no answer is cut off.
-  Future<LinkMode> connect({required String token, void Function()? alone, Future<void> Function()? idle}) async {
-    final l = await discover();
-    if (l != null) {
+  /// The relay and Bluetooth can take half a minute to say no, so [alone] is called first: the phone
+  /// answers by itself while this goes on looking. [idle] is waited for before moving, so no answer is
+  /// cut off. Wi-Fi is listened to all that time too, so a laptop that wakes is noticed at once. [found]
+  /// is a laptop just heard; [seen] is told the moment one is.
+  Future<LinkMode> connect({required String token, void Function()? alone, Future<void> Function()? idle,
+      Laptop? found, void Function()? seen}) async {
+    Future<LinkMode> onWifi(Laptop l) async {
+      seen?.call();
       await idle?.call();
       await remember(l);
       if (ble.connected) await ble.disconnect();
@@ -184,33 +192,63 @@ class Link {
       reason = '';
       return mode = LinkMode.wifi;
     }
+
+    final l = found ?? await discover();
+    if (l != null) return onWifi(l);
     if (alone != null && Setup.instance.groq.isNotEmpty) {
       Solo.instance.laptop = 'Laptop not answering, still looking for it';
       mode = LinkMode.solo;
       alone();
     }
-    if (remote.connected || await remote.connect(token)) {
+    await _slower; // an earlier try that Wi-Fi beat may still be giving up
+    var over = false;
+    Future<Laptop?> listen() async {
+      while (!over) {
+        final heard = await discover();
+        if (heard != null) return heard;
+      }
+      return null;
+    }
+
+    final others = _otherWays(token, () => over);
+    final won = Completer<Laptop?>();
+    listen().then((l) {
+      if (l != null && !won.isCompleted) won.complete(l);
+    }, onError: (_) {});
+    others.then((_) {
+      if (!won.isCompleted) won.complete(null);
+    }, onError: (Object e, StackTrace s) {
+      if (!won.isCompleted) won.completeError(e, s);
+    });
+    final Laptop? heard;
+    try {
+      heard = await won.future;
+    } finally {
+      over = true;
+    }
+    if (heard != null) {
+      // Whatever the slower ways still reach is dropped: Wi-Fi has it.
+      _slower = others.then((_) async {
+        if (remote.connected) await remote.disconnect();
+        if (ble.connected) await ble.disconnect();
+      }).catchError((_) {});
+      return onWifi(heard);
+    }
+    final other = await others;
+    if (other == LinkMode.internet) {
       await idle?.call();
       if (ble.connected) await ble.disconnect();
       reason = '';
-      return mode = LinkMode.internet;
+      return mode = other;
     }
-    // Bluetooth scanning costs battery; try it at most every 20 s, and not at all when the
-    // laptop has said it is asleep or off.
-    if (ble.connected) return mode = LinkMode.bluetooth;
-    if (!remote.away && (DateTime.now().difference(_lastBle).inSeconds >= 20 || !_bleTried)) {
-      _bleTried = true;
-      _lastBle = DateTime.now();
-      final ok = await ble.connect(token, laptopName: laptopName);
-      if (ok) {
-        await idle?.call();
-        if (ble.laptopWifi.isNotEmpty) {
-          laptopWifi = ble.laptopWifi;
-          await _store.write(key: 'laptop_wifi', value: laptopWifi);
-        }
-        reason = await _differentWifiNote(prefix: 'On Bluetooth. ');
-        return mode = LinkMode.bluetooth;
+    if (other == LinkMode.bluetooth) {
+      await idle?.call();
+      if (ble.laptopWifi.isNotEmpty) {
+        laptopWifi = ble.laptopWifi;
+        await _store.write(key: 'laptop_wifi', value: laptopWifi);
       }
+      reason = await _differentWifiNote(prefix: 'On Bluetooth. ');
+      return mode = other;
     }
     if (Setup.instance.groq.isNotEmpty) {
       reason = remote.state.isEmpty ? 'Laptop not reachable' : remote.says;
@@ -220,6 +258,20 @@ class Link {
     reason = await _differentWifiNote();
     if (ble.why.isNotEmpty) reason += ' Bluetooth: ${ble.why}.';
     return mode = LinkMode.none;
+  }
+
+  Future<void> _slower = Future.value();
+
+  /// The internet relay, then Bluetooth. [over]: Wi-Fi got there first.
+  Future<LinkMode> _otherWays(String token, bool Function() over) async {
+    if (remote.connected || await remote.connect(token)) return LinkMode.internet;
+    if (ble.connected) return LinkMode.bluetooth;
+    // Bluetooth scanning costs battery; try it at most every 20 s, and not at all when the
+    // laptop has said it is asleep or off.
+    if (over() || remote.away || (_bleTried && DateTime.now().difference(_lastBle).inSeconds < 20)) return LinkMode.none;
+    _bleTried = true;
+    _lastBle = DateTime.now();
+    return await ble.connect(token, laptopName: laptopName) ? LinkMode.bluetooth : LinkMode.none;
   }
 
   Future<String> phoneWifi() async {

@@ -95,6 +95,17 @@ def _isolate_data_files(_test_sandbox, monkeypatch):
     monkeypatch.setattr(reminders, "DB_PATH", own)
     monkeypatch.setattr(laptop, "_FILE", _test_sandbox / "app_use.json")
     monkeypatch.setattr(weather, "_FILE", _test_sandbox / "home_city.json")
+    # Nor does one clean his temporary folder, change his startup apps, press a key in his browser or write to his workspace.
+    from tools import browser, codefile, office, pilot, tidy
+    monkeypatch.setattr(tidy, "_folder", lambda: str(_test_sandbox / "temp"))
+    monkeypatch.setattr(laptop, "set_startup", lambda ident, on: False)
+    monkeypatch.setattr(browser, "_press", lambda keys: None)
+    monkeypatch.setattr(browser, "_wheel", lambda hwnd, clicks: None)
+    monkeypatch.setattr(codefile, "DIR", str(_test_sandbox / f"workspace_{os.urandom(4).hex()}"))
+    monkeypatch.setattr(codefile, "_editor", lambda: "")
+    monkeypatch.setattr(office, "OUT_DIR", str(_test_sandbox / f"documents_{os.urandom(4).hex()}"))
+    monkeypatch.setitem(pilot._failed, "task", "")
+    tidy._waiting.update(what=None)
     from tools import player
     monkeypatch.setattr(player, "_ask", lambda action, seconds=0: ([], []))
     from tools import google_answer
@@ -133,3 +144,11 @@ def _no_light_strip(monkeypatch, tmp_path):
     monkeypatch.setattr(wled, "FILE", str(tmp_path / "wled.json"))
     monkeypatch.setattr(wled, "_ask_network", lambda wait=0: [])
     monkeypatch.setitem(wled._now, "ip", "")
+
+
+@pytest.fixture(autouse=True)
+def _no_light_programs(monkeypatch):
+    """A test must never open the real LedFx or HyperHDR: his own strip would follow it."""
+    from tools import lightapps
+    monkeypatch.setattr(lightapps, "LEDFX", "no-such-ledfx.exe")
+    monkeypatch.setattr(lightapps, "HYPER", "no-such-hyperhdr.exe")

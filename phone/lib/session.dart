@@ -12,6 +12,7 @@ import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'alarms.dart';
+import 'brief.dart';
 import 'api.dart';
 import 'commands.dart';
 import 'link.dart';
@@ -42,6 +43,24 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   bool _laptopSeesStrip = false;
+  String _mood = '';
+
+  /// The light strip shows what he is doing. The laptop tells it when it sees it, else the phone.
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    final doing = _background ? 'idle' : switch (state) {
+      HudState.listening => 'listening',
+      HudState.thinking => 'thinking',
+      HudState.speaking => 'speaking',
+      _ => 'idle',
+    };
+    final now = '$doing $laptopHere';
+    if (now == _mood || _closed) return;
+    _mood = now;
+    if (laptopHere) _sendRaw({'mood': doing});
+    Wled.instance.mood(doing);
+  }
 
   /// Whether the light strip can be used, from here or through the laptop.
   String get stripNote => Wled.instance.inRange
@@ -181,7 +200,8 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Find the laptop (Wi-Fi first, then Bluetooth) and open the chat over it.
-  Future<void> _connect() async {
+  Future<void> _connect([Laptop? found]) async {
+    _look++; // the looking-out below is for between tries
     _retry?.cancel();
     if (_connecting || _closed) return;
     _connecting = true;
@@ -189,7 +209,8 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     _sub = null;
     final api = Api.instance;
     final mode = await api.link.connect(
-        token: api.token ?? '', alone: _recovering || link == LinkMode.solo ? null : _alone, idle: _soloDone);
+        token: api.token ?? '', alone: _recovering || link == LinkMode.solo ? null : _alone, idle: _soloDone,
+        found: found, seen: _seen);
     _connecting = false;
     if (_closed) return;
     link = mode;
@@ -203,8 +224,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     _upgrade?.cancel();
     if (mode == LinkMode.solo) {
       connected ? notifyListeners() : _ready();
-      // Look for the laptop again now and then; never in the middle of anything.
-      _upgrade = Timer(const Duration(seconds: 30), _lookAgain);
+      _lookOut();
       return;
     }
     if (mode == LinkMode.bluetooth || mode == LinkMode.internet) {
@@ -259,12 +279,34 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   /// How soon a laptop gone quiet is noticed: twice this. Quick on screen, slow off it (battery).
   Duration get _beat => Duration(seconds: _background ? 20 : 8);
 
-  void _lookAgain() {
+  /// Heard on this Wi-Fi: say so at once, even if an answer has to finish before moving to it.
+  void _seen() {
     if (_closed || link != LinkMode.solo) return;
-    if (_midTurn || _background) {
-      _upgrade = Timer(const Duration(seconds: 30), _lookAgain);
-    } else {
-      _connect();
+    linkNote = 'Laptop awake, joining it';
+    notifyListeners();
+  }
+
+  int _look = 0;
+
+  /// On his own and on screen: listen for the laptop all the time (it announces itself every 3 s, and
+  /// listening costs little), and try the internet and Bluetooth every 30 s, never in the middle of
+  /// anything. It was one look every 30 s, put off by another 30 whenever he was talking.
+  Future<void> _lookOut() async {
+    final mine = ++_look;
+    final since = DateTime.now();
+    bool on() => mine == _look && !_closed && link == LinkMode.solo && !_background;
+    while (on()) {
+      final began = DateTime.now();
+      Laptop? l;
+      try {
+        l = await Api.instance.link.discover();
+      } catch (_) {}
+      if (!on()) return; // opening the app again looks at once
+      if (l != null || (DateTime.now().difference(since).inSeconds >= 30 && !_midTurn)) {
+        _connect(l);
+        return;
+      }
+      if (DateTime.now().difference(began).inMilliseconds < 500) await Future<void>.delayed(const Duration(seconds: 1)); // no network
     }
   }
 
@@ -541,6 +583,8 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     if (saved != null) return () => _runRoutine(saved);
     if (asksForUpdate(text)) return () => Update.instance.run((_) {});
     if (allowsPilot(text)) return phone.allow;
+    // With the laptop here, the brief is his: it has the live calendar.
+    if (link == LinkMode.solo && asksForBrief(text)) return solo.morning;
     final task = pilotTask(text, phone.apps);
     // Without Pilot in this build, "use Calculator to ..." is the laptop's when it is here.
     if (task != null && (phone.pilot || !laptopHere)) return () => phone.fly(task, Setup.instance.groq);

@@ -326,6 +326,9 @@ function Jarvis() {
 
   const state = listening ? "listening" : busy ? "thinking" : speaking ? "speaking" : "idle";
   const liveState = connected ? state : "offline";
+  useEffect(() => {                                 // the light strip shows what he is doing (tools/wled.py)
+    if (wsRef.current?.readyState === WebSocket.OPEN) wsRef.current.send(JSON.stringify({ mood: liveState }));
+  }, [liveState]);
 
   // The light becomes what he is talking about, and himself again a few seconds after.
   const topic = useMemo(() => topicOf(heard, caption, tools), [heard, caption, tools]);

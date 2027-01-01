@@ -33,6 +33,9 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <application
         android:label="JARVIS"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/stay"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round">

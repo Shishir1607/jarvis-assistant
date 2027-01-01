@@ -9,6 +9,7 @@ const TOOLS = {
   open_slide_maker: "Opening the slide maker", open_app_or_folder: "Opening it",
   close_app_or_window: "Closing it", run_command: "Running that", write_file: "Writing the file",
   draft_email: "Drafting the email", youtube_videos: "Finding videos", play_music: "Finding your song", music_control: "Checking the music", light_strip: "Checking the lights", pilot: "Using the app", ask_claude: "Asking Claude", weather: "Checking the weather", calendar: "Checking your calendar", clipboard: "Reading what you copied", power: "Laptop power", routine: "Running your routine", controls: "Setting the laptop", reminder: "Your reminders", laptop: "Checking the laptop",
+  brief: "Putting your morning together", timer: "Setting the clock", browser: "Using your browser",
 };
 export function doing(state, tool) {
   if (tool) return TOOLS[tool] || "Working on it";

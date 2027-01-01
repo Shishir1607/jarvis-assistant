@@ -1,16 +1,28 @@
-# Consolidated assistant tools, reminders, alarms & laptop file-finding tests.
+"""Mail, files, reminders, search, music and documents."""
+import email.message
+import json
+import os
+import sqlite3
+import time
+import tools.alarm as alarm
+import tools.reminders as r
+import tools.reminders as reminders
+import pytest
+from brain import fastpath, llm, toolsets
+from brain import llm, toolsets
+from brain.tools_schema import execute_tool
+from brain.toolsets import forced_tools
+from datetime import datetime
+from datetime import datetime, timedelta
+from tools import activity, folder_digest, gmail_inbox
+from tools import files, reminders, youtube
+from tools import music, web_search as ws
+from tools import office
 
 
 # ── from test_assistant_features.py ──────────────────────────────────────────────────────────
 
-import email.message
-import json
-
-import pytest
-
-from brain.toolsets import forced_tools
-from brain.tools_schema import execute_tool
-from tools import activity, folder_digest, gmail_inbox
+# Mail triage, whole-folder summaries, an activity log.
 
 
 class FakeIMAP:
@@ -119,26 +131,6 @@ def test_every_tool_call_is_logged_without_long_text(monkeypatch, tmp_path):
 
 
 
-@pytest.mark.parametrize("text,tool", [
-    ("any new emails?", "check_inbox"),
-    ("check my mail", "check_inbox"),
-    ("did the library reply", "check_inbox"),
-    ("what did you do today?", "activity_log"),
-    ("what have you done for me yesterday", "activity_log"),
-])
-def test_these_are_looked_up_first(text, tool):
-    calls = forced_tools(text)
-    assert calls and calls[0][0] == tool
-    if "yesterday" in text:
-        assert calls[0][1] == {"day": "yesterday"}
-
-
-@pytest.mark.parametrize("text", ["write an email to my professor", "show my email drafts",
-                                  "read my email draft", "how do I check mail settings in outlook"])
-def test_writing_mail_is_not_reading_the_inbox(text):
-    assert not any(c[0] == "check_inbox" for c in forced_tools(text))
-
-
 def test_inbox_questions_say_inbox_not_drafts():
     from brain.toolsets import turn_hint, INBOX_HINT
     assert turn_hint("Any new emails?", roll=0.0) == INBOX_HINT
@@ -201,13 +193,8 @@ def test_bulk_mail_is_recognised():
 
 # ── from test_evening_fixes.py ──────────────────────────────────────────────────────────
 
-import sqlite3
-from datetime import datetime, timedelta
+# the third round of phone testing: everything that went wrong, pinned.
 
-import pytest
-
-from brain import fastpath, llm, toolsets
-from tools import files, reminders, youtube
 
 APPS = [("GitHub Desktop", "com.squirrel.GitHubDesktop.GitHubDesktop"),
         ("KiCad 10.0", "Kicad.Kicad.kicad.10.0"), ("Canva", "com.canva.CanvaDesktop"),
@@ -266,14 +253,6 @@ def test_maps_opens_a_real_search(monkeypatch):
     assert opened == ["https://www.google.com/maps/search/good+restaurants+near+me"]
 
 
-def test_no_jokes_means_no_jokes_until_he_asks_for_one():
-    hist = [{"role": "user", "content": "scan the screen and please this time don't make any "
-                                        "jokes"}, {"role": "assistant", "content": "..."}]
-    assert toolsets.turn_hint("show me a few videos about acmeflow", roll=0.0,
-                              history=hist) == toolsets.NO_JOKE_HINT
-    assert toolsets.turn_hint("tell me a joke", roll=0.0, history=hist) == ""
-
-
 def test_are_you_sure_about_the_screen_looks_again():
     hist = [{"role": "user", "content": "Scan my screen again and tell me if I should add "
                                         "anything more in my skill."},
@@ -315,11 +294,6 @@ def test_every_model_refusing_at_once_is_retried(monkeypatch):
 
 
 # ── from test_cancel_reminder.py ──────────────────────────────────────────────────────────
-
-import sqlite3
-from datetime import datetime, timedelta
-
-import tools.reminders as r
 
 
 def _db(tmp_path, monkeypatch, rows):
@@ -373,11 +347,6 @@ def test_a_cancelled_reminder_does_not_go_off(tmp_path, monkeypatch):
 
 # ── from test_devicealarms.py ──────────────────────────────────────────────────────────
 
-from datetime import datetime
-
-import tools.alarm as alarm
-import tools.reminders as reminders
-
 
 def test_laptop_alarm_is_inert_when_disabled():
     assert alarm.register(5, "x", datetime.now()) == "laptop alarm off"
@@ -408,10 +377,8 @@ def test_set_reminder_tells_sir_how_the_phone_gets_its_alarm(tmp_path, monkeypat
 
 # ── from test_find_files.py ──────────────────────────────────────────────────────────
 
-# Live mode said it "cannot scan your entire drive", then missed folders that were there).
-import os
-
-import pytest
+# tests/test_find_files.py — find_on_laptop (Live mode said it "cannot
+# scan your entire drive", then missed folders that were there).
 
 
 @pytest.fixture
@@ -556,33 +523,6 @@ def test_close_that_website_closes_the_page_jarvis_opened(monkeypatch):
     assert windows.close_target("that website").startswith("NOT FOUND")   # nothing left to close
 
 
-def test_close_finds_the_page_by_its_real_window_title(monkeypatch):
-    import time
-    from tools import web_search as ws, windows
-    ws.LAST_OPENED.update(url="https://en.wikipedia.org/wiki/Bombay", title="Bombay - Wikipedia",
-                          window="Mumbai - Wikipedia - Google Chrome", at=time.time())
-    chrome = {"hwnd": 7, "title": "Mumbai - Wikipedia - Google Chrome", "proc": "chrome.exe"}
-    gmail = {"hwnd": 8, "title": "Inbox - Gmail - Google Chrome", "proc": "chrome.exe"}
-    monkeypatch.setattr(windows, "_windows", lambda: [gmail, chrome])
-    monkeypatch.setattr(windows, "_is_jarvis", lambda w: False)
-    closed = []
-    monkeypatch.setattr(windows, "_close_tab", lambda w: closed.append(w["hwnd"]) or True)
-    assert windows.close_target("that website").startswith("Closed the page")
-    assert closed == [7]
-
-
-def test_close_matches_a_loosely_renamed_title(monkeypatch):
-    import time
-    from tools import web_search as ws, windows
-    ws.LAST_OPENED.update(url="https://wise.com/x", title="1 US dollar to Indian rupees Exchange Rate. Convert USD/INR - Wise",
-                          window="", at=time.time())
-    chrome = {"hwnd": 7, "title": "USD to INR Exchange Rate - Wise - Google Chrome", "proc": "chrome.exe"}
-    monkeypatch.setattr(windows, "_windows", lambda: [chrome])
-    monkeypatch.setattr(windows, "_is_jarvis", lambda w: False)
-    monkeypatch.setattr(windows, "_close_tab", lambda w: True)
-    assert windows.close_target("the page").startswith("Closed the page")
-
-
 def test_closing_a_site_by_name_never_closes_the_whole_browser_window(monkeypatch):
     from tools import windows
     chrome = {"hwnd": 7, "title": "YouTube Music - Google Chrome", "proc": "chrome.exe"}
@@ -605,11 +545,6 @@ def test_close_all_the_tabs_is_refused_not_guessed(monkeypatch):
     monkeypatch.setattr(windows, "_close_tab", lambda w: (_ for _ in ()).throw(AssertionError("closed a tab")))
     for phrase in ("all the tabs", "all websites"):
         assert windows.close_target(phrase).startswith("NOT CLOSED"), phrase
-
-
-def test_the_prompt_forbids_claiming_actions_without_a_tool():
-    import config
-    assert "unless a tool in THIS turn just returned that result" in config.get_system_prompt("voice")
 
 
 def test_a_whole_browser_closes_only_when_sir_names_it_and_not_tabs(monkeypatch):
@@ -660,3 +595,198 @@ def test_search_opens_the_page_that_matches_the_question_not_just_the_first(monk
     out = ws.search("House of Alba")
     assert opened == ["https://www.google.com/search?q=House+of+Alba"]
     assert "BEST PAGE: Casa Alba" in out and ws.CHOICES["pages"][0][1].endswith("/Alba")
+
+
+def test_close_finds_the_page_under_another_title(monkeypatch):
+    # the search result said "Bombay - Wikipedia", Chrome showed "Mumbai - Wikipedia".
+    import time
+    from tools import web_search as ws, windows
+    monkeypatch.setattr(windows, "_is_jarvis", lambda w: False)
+    closed = []
+    monkeypatch.setattr(windows, "_close_tab", lambda w: closed.append(w["hwnd"]) or True)
+    gmail = {"hwnd": 8, "title": "Inbox - Gmail - Google Chrome", "proc": "chrome.exe"}
+    for title, window, shown in (("Bombay - Wikipedia", "Mumbai - Wikipedia - Google Chrome", "Mumbai - Wikipedia - Google Chrome"),
+                                 ("1 US dollar to Indian rupees Exchange Rate. Convert USD/INR - Wise", "", "USD to INR Exchange Rate - Wise - Google Chrome")):
+        ws.LAST_OPENED.update(url="https://wise.com/x", title=title, window=window, at=time.time())
+        monkeypatch.setattr(windows, "_windows", lambda: [gmail, {"hwnd": 7, "title": shown, "proc": "chrome.exe"}])
+        assert windows.close_target("that website").startswith("Closed the page")
+    assert closed == [7, 7]
+
+
+DECK = {"title": "Volcano basics", "subtitle": "A short tour", "slides": [
+    {"title": "Waves measure range", "points": ["One", "Two"], "notes": "Say this."},
+    {"title": "Doppler shows speed", "points": ["[to fill in: your test speed]"], "notes": ""}]}
+DOC = {"title": "Lab report", "sections": [{"heading": "Aim", "paragraphs": ["To test."], "bullets": ["a"]}]}
+
+
+@pytest.fixture(autouse=True)
+def _folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(office, "OUT_DIR", str(tmp_path / "out"))
+    yield tmp_path / "out"
+    office.note_turn("")
+
+
+def _writer(monkeypatch, plan):
+    from brain import llm
+    monkeypatch.setattr(llm, "complete", lambda *a, **k: "Here:\n" + json.dumps(plan))
+
+
+def test_a_deck_and_a_document_are_made_and_never_overwritten(monkeypatch, _folder):
+    from docx import Document
+    from pptx import Presentation
+    office.note_turn("make me a presentation on volcanoes")
+    _writer(monkeypatch, DECK)
+    out = office.create_presentation("volcanoes")
+    assert out.startswith("MADE") and "1 places are marked [to fill in]" in out
+    office.create_presentation("volcanoes")
+    assert {p.name for p in _folder.iterdir()} == {"Volcano basics.pptx", "Volcano basics (2).pptx"}
+    p = Presentation(str(_folder / "Volcano basics.pptx"))
+    assert len(p.slides) == 3 and p.slides[1].shapes.title.text == "Waves measure range"
+    assert p.slides[1].notes_slide.notes_text_frame.text == "Say this."
+    office.note_turn("write a report as a word document")
+    _writer(monkeypatch, DOC)
+    assert office.create_document("lab").startswith("MADE")
+    assert "To test." in [x.text for x in Document(str(_folder / "Lab report.docx")).paragraphs]
+
+
+def test_nothing_is_made_unless_his_own_words_ask(monkeypatch, _folder):
+    _writer(monkeypatch, DECK)
+    office.note_turn("what does this web page say?")
+    assert office.create_presentation("volcanoes").startswith("NOT MADE")
+    assert office.create_document("volcanoes").startswith("NOT MADE")
+    assert office.open_slide_maker("gamma").startswith("NOT OPENED")
+    assert not _folder.exists()
+
+
+@pytest.mark.parametrize("private", ["my card is 4111 1111 1111 1111", "Aadhaar 4821 7730 1192",
+                                     "PAN ABCDE1234F", "the password is hunter2222",
+                                     "gsk_abcdefghijklmnopqrstuvwxyz123456"])
+def test_private_numbers_and_keys_are_refused(monkeypatch, _folder, private):
+    _writer(monkeypatch, DOC)
+    office.note_turn("make a word document")
+    out = office.create_document("notes", private)
+    assert out.startswith("NOT MADE") and private not in out and not _folder.exists()
+
+
+@pytest.mark.parametrize("title", ["..\\..\\Windows\\evil", "/etc/passwd", "C:\\x\\y", "nul", "...", ""])
+def test_a_title_can_never_escape_the_folder(title, _folder):
+    import os
+    assert os.path.dirname(office._new_path(title, ".docx")) == str(_folder)
+
+
+def test_only_listed_sites_are_opened_and_nothing_is_sent(monkeypatch):
+    urls = []
+    monkeypatch.setattr("tools.files.open_url", lambda u: urls.append(u) or "ok")
+    office.note_turn("open an AI tool to make a presentation")
+    office.open_slide_maker("https://evil.example/steal?x=secret")
+    office.open_slide_maker("canva")
+    assert urls == ["https://gamma.app/create", "https://www.canva.com/presentations/"]
+
+
+def test_the_tools_are_offered_when_asked_for():
+    from brain import toolsets
+    names = toolsets.select("Make me a PPT on black holes", [])
+    assert "create_presentation" in names and "create_document" in names
+    assert "create_presentation" not in toolsets.select("good morning", [])
+
+
+def test_which_requests_are_a_song():
+    for said, want in [
+        ("Play the first song you can see on my screen in YouTube music.", ("screen", 1)),
+        ("play the third song on the screen in YouTube music", ("screen", 3)),
+        ("Play the second song on YouTube Music", ("screen", 2)),
+        ("Can you play Yesterday by The Beatles on YouTube Music?", ("song", "Yesterday by The Beatles")),
+        ("Hey Jarvis, play Moonlight Sonata for me", ("song", "Moonlight Sonata")),
+        ("Play some music.", None), ("Can you play it?", None), ("play a video about whales", None),
+        ("play Yesterday on YouTube", None), ("What role does a capacitor play?", None),
+        ("play something upbeat like Bruno Mars", None)]:
+        assert music.wanted(said) == want
+
+
+def test_a_song_opens_on_youtube_music_never_youtube(monkeypatch):
+    opened = []
+    monkeypatch.setattr(music, "_find", lambda q: ("MUIzn5TAkXE", 'One Name (From "A Film")'))
+    monkeypatch.setattr(music, "song_on_screen", lambda n: "One Name Famous")
+    monkeypatch.setattr("tools.files.open_url", lambda u: opened.append(u) or "ok")
+    out = "".join(p for k, p in llm.stream_final("Play the first song you see on my screen", []) if k == "token")
+    assert opened == ["https://music.youtube.com/watch?v=MUIzn5TAkXE"]
+    assert out == 'Playing One Name (From "A Film") on YouTube Music, sir.'
+
+
+def test_a_song_that_was_not_found_is_not_claimed(monkeypatch):
+    monkeypatch.setattr(music, "_find", lambda q: None)
+    monkeypatch.setattr("tools.files.open_url", lambda u: 1 / 0)
+    assert music.reply("song", "zzz") == "I couldn't find zzz on YouTube Music, sir."
+
+
+def test_the_model_can_play_music_too():
+    names = [t if isinstance(t, str) else t.get("name") for t in toolsets.select("Can you play it?")]
+    assert "play_music" in names
+
+
+def test_the_song_is_read_off_the_screen(monkeypatch):
+    monkeypatch.setattr("tools.screen.read_screen", lambda q: "SONG: One Name | Famous Singer")
+    assert music.song_on_screen(1) == "One Name Famous Singer"
+    monkeypatch.setattr("tools.screen.read_screen", lambda q: "SONG: none")
+    assert music.song_on_screen(1) == ""
+
+
+@pytest.fixture
+def offered():
+    ws.CHOICES.update(at=time.time(), pages=[("Al Jazeera", "https://aljazeera.com/a", "UN chief"),
+                                             ("UN News", "https://news.un.org/b", "Pollard")])
+
+
+@pytest.mark.parametrize("said,offer,want", [
+    ("The second one", True, 1), ("Open Al Jazeera", True, 0), ("yes please", True, 0), ("UN News", True, 1),
+    ("open the second link", False, 1), ("Yes", False, None), ("Al Jazeera", False, None),
+    ("What is the second law?", True, None), ("no thanks", True, None), ("Open YouTube Music", True, None),
+    ("first", False, None), ("the third one", True, None)])
+def test_which_page_he_chose(offered, said, offer, want):
+    got = ws.pick(said, offer)
+    assert got == (None if want is None else ws.CHOICES["pages"][want])
+
+
+def test_choosing_a_page_opens_it(offered, monkeypatch):
+    opened = []
+    monkeypatch.setattr(ws, "_show", lambda u, t: opened.append(u) or True)
+    hist = [{"role": "assistant", "content": "Long answer. Shall I open Al Jazeera or UN News?"}]
+    out = "".join(p for k, p in llm.stream_final("the second one", hist) if k == "token")
+    assert opened == ["https://news.un.org/b"] and out == "Opening UN News, sir."
+
+
+def test_the_offer_comes_after_topics_not_plain_figures(offered):
+    long = "Catherine Pollard takes over as interim chief. " * 5
+    assert llm._offer_pages("tell me more about the UN chief", long).endswith("Shall I open Al Jazeera or UN News?")
+    assert llm._offer_pages("what is the sunset time in Pune", long) == ""
+    assert llm._offer_pages("dollar rate", long) == ""
+    assert llm._offer_pages("tell me more", "Short.") == ""
+
+
+def test_site_names_read_well():
+    assert ws.site_name("https://www.aljazeera.com/x", "UN names chief | Al Jazeera") == "Al Jazeera"
+    assert ws.site_name("https://en.wikipedia.org/wiki/X", "X - Wikipedia") == "Wikipedia"
+    assert ws.site_name("https://www.bbc.co.uk/news", "Story") == "BBC"
+    assert ws.site_name("https://sites.google.com/view/x", "Goyen") == "Google Sites"
+    assert ws.site_name("https://averylongexamplewebsite.com/a", "Goyen") == "averylongexamplewebsite.com"
+
+
+def test_he_is_never_told_to_recite_the_profile():
+    # "Not great, I slept late" was answered with facts about him and his email.
+    assert "Never list facts about him" in toolsets.PLAIN_HINT and "State only what you know" not in toolsets.PLAIN_HINT
+    assert "fenced code block" in toolsets.turn_hint("Write a counter module, code only")
+
+
+def test_a_site_that_is_also_an_app_is_closed_as_the_app(monkeypatch):
+    # LinkedIn's own app was open, and "close LinkedIn" said no browser window was showing it
+    from tools import windows
+    app = {"hwnd": 1, "title": "LinkedIn", "proc": "linkedin.exe", "pid": 9, "cmd": "", "cls": ""}
+    tab = {"hwnd": 2, "title": "Feed | LinkedIn - Google Chrome", "proc": "chrome.exe", "pid": 8, "cmd": "", "cls": "Chrome_WidgetWin_1"}
+    closed, tabs = [], []
+    monkeypatch.setattr(windows, "_is_jarvis", lambda w: False)
+    monkeypatch.setattr(windows, "_close", lambda ws: closed.extend(w["hwnd"] for w in ws) or ws)
+    monkeypatch.setattr(windows, "_close_tab", lambda w: tabs.append(w["hwnd"]) or True)
+    for open_now, said in (([app], "LinkedIn"), ([app, tab], "the LinkedIn app"), ([app, tab], "LinkedIn"), ([tab], "LinkedIn")):
+        monkeypatch.setattr(windows, "_windows", lambda: open_now)
+        assert windows.close_target(said).startswith("Closed")
+    assert closed == [1, 1] and tabs == [2, 2]

@@ -561,14 +561,12 @@ def execute_tool(name: str, args: dict) -> str:
     from brain import demo
     if name in demo.PRIVATE_TOOLS and demo.active():
         return demo.CLOSED
-    result = _execute(name, args or {})
-    try:
-        from tools.filesystem import redact_secrets, _injection_warning
-        result = redact_secrets(result)
-        if name in ("web_search", "summarize_folder"):
-            result += _injection_warning(result, f"{name} output")
-    except Exception:
-        pass
+    from brain import guard
+    no = guard.refused(name, args or {})
+    if no:
+        print(f"[Jarvis] {name} refused: not his request")
+        return no
+    result = guard.seen(name, str(_execute(name, args or {})))
     try:
         from tools.activity import record
         record(name, args or {}, result)

@@ -57,7 +57,24 @@ A search opens Google in Chrome while Jarvis reads the best pages; only pages ma
 cited. `google_answer.py` reads Google's on-screen summary. `my_tabs.py` remembers the tabs he opened
 and closes only those.
 
+## Guard
+Every turn runs inside `guard.begin/end` (`brain/guard.py`). In code, not in the prompt: deleting or moving
+a file needs the owner's own words or a yes to that very question; once something read in a turn holds
+planted orders, the tools in `guard._CHANGES` are refused for the rest of it; card, Aadhaar and key numbers
+are masked before any model. A new tool that changes something goes into `_CHANGES`; a new module that
+waits for a yes goes into `guard.begin`. `brain/honest.py` drops "I've opened ..." when no tool ran.
+
+## Light strip
+`tools/wled.py` and `phone/lib/wled.dart` follow the same rules (tests hold the same phrases). The default
+look is Jarvis's own light, filmed by `scripts/make_lights.py`; the laptop uploads it once. AURORA /
+auroraLook is what the strip goes back to when Jarvis is closed: match it to the strip's boot preset.
+One segment only, and set WLED's current limit to what your power supply can give.
+
 ## Phone
+Alarms (`alarm_clock.dart`) go into the phone's Clock app, which never answers, so Android is asked for the
+next alarm before "set" is said. `brief.dart` is `tools/briefing.py` for the phone alone; the laptop leaves
+it titles and times of the calendar (`interfaces/sync.py`), never the calendar's link. The everyday build
+declares no accessibility service and reads no SMS or notifications: Play Protect blocks apps that do.
 `phone/lib/link.dart` picks the way to the laptop: Wi-Fi, then the internet relay
 (`interfaces/remote.py`, sealed with a key only the two hold), then Bluetooth, else the phone
 answers alone.

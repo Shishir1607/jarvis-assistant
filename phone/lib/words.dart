@@ -3,7 +3,7 @@
 import 'session.dart';
 
 const _tools = {
-  'phone': 'Doing it on your phone', 'ask_claude': 'Asking Claude', 'weather': 'Checking the weather', 'calendar': 'Checking your calendar', 'clipboard': 'Reading what you copied', 'power': 'Laptop power', 'routine': 'Running your routine', 'controls': 'Setting the laptop', 'reminder': 'Your reminders', 'laptop': 'Checking the laptop',
+  'phone': 'Doing it on your phone', 'brief': 'Putting your morning together', 'timer': 'Setting the clock', 'browser': 'Using your browser', 'write_file': 'Writing the file', 'ask_claude': 'Asking Claude', 'weather': 'Checking the weather', 'calendar': 'Checking your calendar', 'clipboard': 'Reading what you copied', 'power': 'Laptop power', 'routine': 'Running your routine', 'controls': 'Setting the laptop', 'reminder': 'Your reminders', 'laptop': 'Checking the laptop',
   'web_search': 'Searching the web', 'news_search': 'Reading the news', 'read_file': 'Reading your file',
   'find_on_laptop': 'Looking on your laptop', 'search_brain': 'Looking through your files',
   'set_reminder': 'Setting your reminder', 'check_reminders': 'Checking your reminders',

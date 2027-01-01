@@ -11,10 +11,13 @@ licenses/ folder.
    Adapted and changed here:
      tools/pilot.py
      tools/voice_id.py
+     tools/tidy.py
+     tools/browser.py
      frontend/src/echo.js
      phone/android/app/src/main/kotlin/com/jarvis/assistant/PilotService.kt
      phone/android/app/src/main/kotlin/com/jarvis/assistant/PilotRules.kt
-   Ideas only, with new code: tools/pilot_cursor.py, tools/weather.py, phone/lib/commands.dart
+   Ideas only, with new code: tools/pilot_cursor.py, tools/weather.py, tools/briefing.py,
+     phone/lib/commands.dart, phone/lib/brief.dart, phone/lib/alarm_clock.dart
 
    From Open Ultron's own NOTICE:
      Ultron (Open Ultron)

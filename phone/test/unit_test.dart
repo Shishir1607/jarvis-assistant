@@ -104,6 +104,8 @@ void main() {
   group('Jarvis, drawn', () {
     for (final (name, state, shape) in const [
       ('idle', HudState.idle, 'home'),
+      ('listening', HudState.listening, 'home'),
+      ('thinking', HudState.thinking, 'home'),
       ('speaking', HudState.speaking, 'home'),
       ('offline', HudState.offline, 'home'),
       ('chip', HudState.speaking, 'chip'),

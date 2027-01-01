@@ -3,7 +3,7 @@
     python scripts/personality_test.py          (about a minute; uses the free quotas)
 
 Each case has checks a script can decide; the replies are printed so a person can judge the wit,
-which a script cannot. The offline half (prompt and cues) is in tests/test_personality.py.
+which a script cannot. The offline half (prompt and cues) is in tests/test_persona.py.
 Nothing is saved to his conversation, and no app, site or reminder is touched.
 """
 import os

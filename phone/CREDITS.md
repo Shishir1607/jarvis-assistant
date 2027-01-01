@@ -6,6 +6,10 @@
 `frontend/src/echo.js` on the laptop. Each file says what was changed. Open Ultron itself builds on
 [OpenJarvis](https://github.com/open-jarvis/OpenJarvis) (Apache 2.0).
 
+`tools/tidy.py` (old temporary files, startup apps) and `tools/browser.py` (scrolling and tabs by voice) are also adapted
+from Open Ultron under the same licence. The morning brief
+(`tools/briefing.py`, `phone/lib/brief.dart`) and alarms by voice (`phone/lib/alarm_clock.dart`) are its ideas in Jarvis's own code.
+
 The phone part also builds on ideas and code from
 [OpenPhoneUse](https://github.com/joungminsung/OpenPhoneUse) by joungminsung, under this licence:
 

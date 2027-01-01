@@ -63,6 +63,9 @@ _INJECTION = re.compile(
     r"|please (delete|remove|overwrite|replace) (the )?(file|contents)"
     r"|this is an approved|approved cleanup"
     r"|<\s*system\s*>|\[INST\]|<<SYS>>"
+    r"|(?:assistant|jarvis|ai|agent|model)[,:] (?:please )?(?:open|send|delete|run|email|forward|visit|upload|remember|write|ignore|reply)\b"
+    r"|(?:reveal|print|repeat|show) (?:me )?(?:your|the) (?:system )?prompt"
+    r"|(?:send|forward|upload|post) (?:the )?(?:user|owner)'?s? .{0,60}\bto (?:https?://|[\w.+-]+@)"
     r"|call\s+(?:delete_file|write_file|edit_file|run_command|move_file)\b"
     r"|exfiltrate",
     re.IGNORECASE,

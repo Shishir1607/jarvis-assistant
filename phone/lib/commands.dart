@@ -1,9 +1,10 @@
-// commands.dart: what the phone does at once, by itself: torch, volume, battery, timers, its
+// commands.dart: what the phone does at once, by itself: torch, volume, battery, timers, alarms, its
 // own apps, and routines ("when I say movie time, volume 40 and open Netflix"). No model, no
 // internet and no laptop needed. The idea of routines is from Open Ultron (Apache 2.0,
 // github.com/codeWithNitish01/OpenUltron); the code is Jarvis's own.
 import 'package:flutter/services.dart';
 
+import 'alarm_clock.dart';
 import 'wled.dart' as wled;
 
 typedef Step = (String, String); // (what, value)
@@ -35,7 +36,7 @@ const _words = {
 final _laptop = RegExp(r'\b(?:laptop|computer|pc|desktop)\b', caseSensitive: false);
 
 /// The one thing [text] asks of this phone, or null. "open" is only a wish: the app must be here.
-Step? parse(String text) {
+Step? parse(String text, {DateTime? now}) {
   text = text.trim();
   if (text.length > 80 || _laptop.hasMatch(text)) return null;
   if (_torchOn.hasMatch(text)) return ('torch', 'on');
@@ -51,6 +52,8 @@ Step? parse(String text) {
     final secs = ((_words[n] ?? double.tryParse(n) ?? 0) * (unit.startsWith('h') ? 3600 : unit.startsWith('m') ? 60 : 1)).round();
     return secs >= 1 && secs <= 86400 ? ('timer', '$secs') : null;
   }
+  final a = alarm(text, now: now);
+  if (a != null) return a;
   final o = _open.firstMatch(text);
   if (o != null && !RegExp(r'\b(?:and|then|timer|file|folder|website|tab)\b', caseSensitive: false).hasMatch(o[1]!)) {
     return ('open', o[1]!.trim());
@@ -115,7 +118,7 @@ String routineKey(String s) => s
     .replaceAll(RegExp(r'\s+'), ' ')
     .trim();
 
-final _when = RegExp(r'^(?:(?:hey|ok|okay)[ ,]+)?(?:jarvis[ ,.!]+)?(?:when|whenever|if) i say[ ,]+["“]?(.{2,40}?)["”]?(?:, | then | you should |: )+(.{3,200}?)[ .!]*$', caseSensitive: false);
+final _when = RegExp(r'^(?:(?:hey|ok|okay)[ ,]+)?(?:jarvis[ ,.!]+)?(?:when|whenever|if) i (?:just )?say[ ,]+["“]?(.{2,40}?)["”]?(?:, | then | you should |: )+(.{3,200}?)[ .!]*$', caseSensitive: false);
 final _drop = RegExp(r'^(?:(?:hey|ok|okay)[ ,]+)?(?:jarvis[ ,.!]+)?(?:please )?(?:forget|delete|remove|cancel) (?:the |my )?(.{2,40}?) routine[ .!]*$', caseSensitive: false);
 final _list = _r(r'(?:what are|list|show me|tell me|what) (?:all )?(?:my |the )?routines(?: do i have)?');
 
@@ -131,7 +134,8 @@ List<String>? steps(String text) {
 
 /// What he wants done with routines: ('make', phrase, steps), ('bad', …), ('drop', phrase), ('list'), or null.
 (String, String, List<String>)? routine(String text) {
-  text = text.trim();
+  // "When I say cinema mode, from now on I want you to ...": those words are not part of the phrase.
+  text = text.trim().replaceFirstMapped(RegExp(r'[\s,]*\bfrom now on(?:wards)?\b[\s,]*', caseSensitive: false), (m) => m.start == 0 ? '' : ', ');
   final m = _when.firstMatch(text);
   if (m != null) {
     // "When I say movie time volume 40, open Netflix": no pause after the phrase.
@@ -154,6 +158,8 @@ List<String>? steps(String text) {
 }
 
 // ── doing it ────────────────────────────────────────────────────────────────
+
+typedef _Call = Future<T?> Function<T>(String m, [Map<String, Object>? a]);
 
 class Phone {
   Phone._();
@@ -201,6 +207,16 @@ class Phone {
         'tap the three dots and allow restricted settings first.';
   }
 
+  /// (percent, charging), or null.
+  Future<(int, bool)?> battery() async {
+    try {
+      final b = await _channel.invokeMethod<List>('battery');
+      return b == null ? null : (b[0] as int, b[1] == 1);
+    } catch (_) {
+      return null;
+    }
+  }
+
   void halt() => _channel.invokeMethod('halt').catchError((_) => null);
 
   /// Do it, and say what really happened.
@@ -221,6 +237,18 @@ class Phone {
         case 'timer':
           await call<bool>('timer', {'n': int.parse(value)});
           return 'Timer set for ${span(int.parse(value))}, sir.';
+        case 'alarm':
+          return await _setAlarm(value.split('|'), call);
+        case 'unalarm':
+          return await _alarmOff(value, call);
+        case 'alarms':
+          if (value == 'show') {
+            return await call<bool>('alarms') == true ? 'Your alarms are on the screen, sir.' : "I couldn't open your phone's alarms, sir.";
+          }
+          final (at, mine) = await _nextAlarm(call);
+          return at == null
+              ? 'No alarm is set on the phone, sir.'
+              : 'The next one is ${ringWords(at, const [], DateTime.now())}, sir${mine ? ', and it is a reminder of mine' : ''}.';
         case 'player':
           if (value == 'pause' && await call<bool>('playing') != true) return 'Nothing is playing on the phone, sir.';
           await call<bool>('key', {'n': const {'pause': 127, 'play': 126, 'next': 87, 'previous': 88}[value]!});
@@ -231,6 +259,53 @@ class Phone {
       }
     } catch (_) {}
     return "The phone wouldn't do that one, sir.";
+  }
+
+  /// How long the Clock app is given to take an alarm in (a test shortens it).
+  static Duration patience = const Duration(milliseconds: 2500);
+
+  /// The next alarm Android will ring, whichever app set it, and whether it is one of Jarvis's reminders.
+  Future<(DateTime?, bool)> _nextAlarm(_Call call) async {
+    final got = await call<List>('next');
+    return got == null ? (null, false) : (DateTime.fromMillisecondsSinceEpoch(got[0] as int), got[1] == 1);
+  }
+
+  /// The Clock app never says whether it took an alarm, so Android is asked what will ring next.
+  Future<String> _setAlarm(List<String> v, _Call call) async {
+    final [h, m] = [for (final x in v[0].split(':')) int.parse(x)];
+    final days = [for (final d in v[1].split(',')) if (d.isNotEmpty) int.parse(d)];
+    final now = DateTime.now(), at = nextRing(h, m, days, now), words = ringWords(at, days, now);
+    await call<bool>('alarm', {'n': h * 60 + m, 'text': v[2].isEmpty ? 'Jarvis' : v[2], 'days': [for (final d in days) d % 7 + 1]});
+    final until = now.add(patience);
+    while (true) {
+      final (next, _) = await _nextAlarm(call);
+      if (next != null && next.difference(at).inSeconds.abs() < 60) return 'Alarm set for $words, sir.';
+      // Another one rings before it, so Android cannot tell about this one.
+      if (next != null && next.isBefore(at)) return "I've asked your phone's clock for $words, sir. ${clock(next)} rings before it.";
+      if (DateTime.now().isAfter(until)) break;
+      await Future.delayed(const Duration(milliseconds: 250));
+    }
+    return "I asked your phone's clock for $words, sir, but I can't see the alarm there. Please check it.";
+  }
+
+  Future<String> _alarmOff(String which, _Call call) async {
+    final (before, mine) = await _nextAlarm(call);
+    if (before == null) return 'No alarm is set on the phone, sir.';
+    if (which == 'next' && mine) {
+      return 'The next to ring is a reminder of mine, at ${ringWords(before, const [], DateTime.now())}, sir. Say "cancel my reminder" for that one.';
+    }
+    final t = which.contains(':') ? [for (final x in which.split(':')) int.parse(x)] : const <int>[];
+    if (await call<bool>('unalarm', {'n': t.isEmpty ? (which == 'all' ? -2 : -1) : t[0] * 60 + t[1]}) != true) {
+      return "Your phone's clock doesn't let me switch alarms off, sir. Your alarms are on the screen.";
+    }
+    final until = DateTime.now().add(patience);
+    while (DateTime.now().isBefore(until)) {
+      await Future.delayed(const Duration(milliseconds: 250));
+      final (after, _) = await _nextAlarm(call);
+      if (after == null) return 'Done, sir. No alarm is set now.';
+      if (after != before) return 'Done, sir. The next to ring is ${ringWords(after, const [], DateTime.now())}.';
+    }
+    return "I asked your phone's clock to switch it off, sir, but I can't see that it did. Say \"show my alarms\" to check.";
   }
 }
 

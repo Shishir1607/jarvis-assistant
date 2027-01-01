@@ -36,7 +36,8 @@ void main() {
         asked.add(r.uri.path);
         out = switch (r.uri.path) {
           '/json/info' => {'brand': brand, 'uptime': 30, 'live': live, 'leds': {'count': 104}},
-          '/json/effects' => ['Solid', 'Blink', 'Breathe', 'Rainbow', 'Colorwaves', 'Aurora', 'Plasma'],
+          '/json/effects' => ['Solid', 'Blink', 'Breathe', 'Rainbow', 'Colorwaves', 'Aurora', 'Plasma', 'Image'],
+          '/json/si' => {'state': state, 'info': {'live': live}},
           _ => state,
         };
       }
@@ -55,9 +56,8 @@ void main() {
   test('comes into range, takes his colours once, and obeys', () async {
     final w = Wled.forTest(() async => ['127.0.0.1:${srv.port}']);
     expect(await w.look(), isTrue);
-    expect(colour(), [255, 160, 70]);
     final seg = (state['seg'] as List).first as Map;
-    expect([seg['fx'], seg['sx'], seg['ix'], seg['pal']], [4, 128, 128, 0]);
+    expect([seg['fx'], seg['n']], [7, 'jv2-idle.gif']); // Jarvis's own light, filmed
     expect(state['nl'], {'on': true, 'dur': idleMinutes, 'mode': 0, 'tbri': 0});
     expect(await w.reply('colour', 'teal'), 'The lights are teal, sir.');
     await w.look();
@@ -86,8 +86,49 @@ void main() {
     await w.look();
     asked.clear();
     expect(await w.reply('default'), 'The lights are back on their default look, sir.');
-    expect(((state['seg'] as List).first as Map)['fx'], 4);
+    expect(((state['seg'] as List).first as Map)['fx'], 7);
     expect(asked, ['/json/info', '/json/state', '/json/state']); // here? how was it? how is it now?
+  });
+
+  test('the lights show what he is doing, and a colour he picked stays', () async {
+    final w = Wled.forTest(() async => ['127.0.0.1:${srv.port}']);
+    await w.look();
+    final seg = (state['seg'] as List).first as Map;
+    for (final doing in ['listening', 'thinking', 'speaking', 'idle']) {
+      await w.mood(doing);
+      expect(seg['n'], 'jv2-$doing.gif');
+    }
+    expect((state['nl'] as Map)['on'], true); // still goes dark if left alone
+    await w.reply('colour', 'teal');
+    await w.mood('speaking');
+    expect(seg['fx'], 0);
+    for (final k in ['sx', 'ix', 'pal']) {
+      seg[k] = auroraLook[k];
+    }
+    seg['fx'] = 5; // as the strip starts by itself
+    expect(await w.reply('on'), 'The lights are on, sir.');
+    expect(seg['fx'], 7);
+    expect(await w.reply('effect', 'Aurora'), 'The lights are running Aurora, sir.');
+    expect(seg['fx'], 5);
+  });
+
+  test('off the screen the lights go back to his Aurora, and to Jarvis when he returns', () async {
+    final w = Wled.forTest(() async => ['127.0.0.1:${srv.port}']);
+    await w.look();
+    final seg = (state['seg'] as List).first as Map;
+    expect(seg['fx'], 7);
+    await w.stop();
+    expect([seg['fx'], seg['sx'], seg['pal'], seg['n']], [5, 24, 50, '']);
+    w.start();
+    await w.look();
+    expect(seg['n'], 'jv2-idle.gif');
+    await w.reply('colour', 'teal'); // his own choice stays
+    await w.stop();
+    expect(seg['fx'], 0);
+  });
+
+  test('a test never finds the real strip', () async {
+    expect(await Wled.instance.look(), false);
   });
 
   test('weak Wi-Fi is tried again', () async {
@@ -139,6 +180,7 @@ void main() {
       ('Set the WLED to 40 percent', ('brightness', '40')), ('Dim the lights', ('brightness', 'down')),
       ('Set the brightness of the lights to 50 percent', ('brightness', '50')),
       ('Set the lights to your colours', ('jarvis', '')), ('Put the lights back to normal', ('restore', '')),
+      ('Change our light colors to rainbow.', ('effect', 'rainbow')), ('Make the lights plasma', ('effect', 'plasma')), ('Rainbow lights', ('effect', 'rainbow')), ('Set my light colours to blue', ('colour', 'blue')),
       ('Set the lights to rainbow effect', ('effect', 'rainbow')), ('Keep the lights on', ('stay', '')),
       ("Don't turn off the lights", ('stay', '')),
       ('Play the default effect on the lights', ('default', '')), ('Start lights default effect', ('default', '')), ('Set the lights to normal mode', ('effect', 'normal')), ('Lights to default', ('default', '')), ('Default lights', ('default', '')), ('Change the effect of the light.', ('effect', '')), ('Change the lights effect', ('effect', '')),

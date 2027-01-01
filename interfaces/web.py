@@ -126,6 +126,11 @@ async def _require_token(request: Request, call_next):
     res.headers["X-Content-Type-Options"] = "nosniff"
     res.headers["X-Frame-Options"] = "DENY"
     res.headers["Referrer-Policy"] = "no-referrer"
+    res.headers["Permissions-Policy"] = "camera=(), geolocation=(), payment=(), usb=(), microphone=(self)"
+    # Only Jarvis's own files run in his page, so nothing planted in an answer can. ('unsafe-eval' is pywebview's own way in.)
+    res.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; "
+        "connect-src 'self' ws://127.0.0.1:* ws://localhost:*; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
     return res
 
 
@@ -204,7 +209,7 @@ def sync_phone(req: SyncRequest):
     to know when it next is."""
     from brain.profile import render
     from interfaces import sync
-    return {"taken": sync.take(req.items, _session), "facts": render()}
+    return {"taken": sync.take(req.items, _session), "facts": render(), **sync.for_brief()}
 
 
 @app.post("/api/pair/new")
@@ -807,6 +812,10 @@ async def ws_chat(websocket: WebSocket):
                 # Sir tapped the icon on a turn that is taking too long.
                 await cancel_turn()
                 continue
+            if "mood" in data:                   # listening, thinking, speaking or idle: the light strip follows
+                from tools import wled
+                wled.mood(id(websocket), str(data["mood"]))
+                continue
             if "on_screen" in data:
                 (_hidden.discard if data["on_screen"] else _hidden.add)(websocket)
                 _tell_lights()
@@ -824,6 +833,8 @@ async def ws_chat(websocket: WebSocket):
         _clients.discard(websocket)
         _hidden.discard(websocket)
         _tell_lights()
+        from tools import wled
+        wled.mood(id(websocket), None)
 
 
 _current_turn = None          # the asyncio task of the turn being answered, if any

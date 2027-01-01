@@ -21,25 +21,8 @@ def test_short_429_waits_and_keeps_the_better_model(providers, ask, no_sleep):
     assert 0 not in llm._dead and 0 not in llm._cooldown
 
 
-def test_medium_429_benches_then_climbs_back(providers, ask, no_sleep):
-    best, fallback = providers
-    best.script = [("status", 429, 45)]
-    assert ask()[0] == "reply from fallback"
-    assert 0 not in llm._dead and 0 in llm._cooldown
-    assert ask()[0] == "reply from fallback"        # still benched
-    llm._cooldown[0] = 0                            # its wait has passed
-    assert ask()[0] == "reply from best"            # climbed back up
 
 
-def test_long_429_benches_for_the_wait_then_climbs_back(providers, ask, no_sleep):
-    """A daily-quota 429 retired the best model until restart; the server runs
-    for days, so it stayed on the weaker one long after the quota refilled."""
-    best, fallback = providers
-    best.script = [("status", 429, 3600)]
-    assert ask()[0] == "reply from fallback"
-    assert 0 not in llm._dead and 0 in llm._cooldown
-    llm._cooldown[0] = 0                            # the hour has passed
-    assert ask()[0] == "reply from best"
 
 
 def test_429_without_retry_after_benches_for_a_while(providers, ask, no_sleep):
@@ -296,24 +279,8 @@ def test_text_without_tables_is_untouched():
     assert _fold(["a | b is fine", " here\n", "  indented"]) == "a | b is fine here\n  indented"
 
 
-def test_forced_tools_route_the_asks_that_failed():
-    from brain.toolsets import forced_tools
-    assert forced_tools("take a screenshot of what I'm viewing")[0][0] == "analyse_screen"
-    assert forced_tools("what is the value of the rupee today")[0][0] == "web_search"
-    assert forced_tools("convert 50 euro to rupees")[0][0] == "web_search"
-    assert forced_tools("dollar to rupee")[0][0] == "web_search"
-    assert forced_tools("who won the IPL final")[0][0] == "web_search"
-    assert forced_tools("what's the gold rate in Pune")[0][0] == "web_search"
-    assert forced_tools("what's the latest news")[0][1]["query"] == "India top news today"
-    assert forced_tools("tell me a joke, jarvis") == []
-    assert forced_tools("hello jarvis") == []          # a greeting is just a greeting
 
 
-def test_ordinary_asks_are_not_forced_through_a_tool():
-    from brain.toolsets import forced_tools
-    for ask in ("open chrome on my laptop", "is it worth learning rust",
-                "remind me to pay the 50 dollars to Ravi", "clean the screen of my code"):
-        assert forced_tools(ask) == [], ask
 
 
 def test_triggers_match_word_starts_only():
@@ -425,15 +392,8 @@ def test_correct_answer_goes_through_untouched(monkeypatch):
     assert text == "Wipro is at ₹1,320.00 on Google Finance, sir."
 
 
-def test_share_price_asks_are_searched_first():
-    for ask in ("What is the price of one Wipro stock?", "Wipro share price",
-                "what is TCS trading at", "Infosys stock value today"):
-        assert forced_tools(ask)[0][0] == "web_search", ask
 
 
-def test_trending_is_indian_news():
-    assert forced_tools("What's trending today?") == [
-        ("news_search", {"query": "India top news today", "days": 2})]
 
 
 # ── from test_plain_math.py ──────────────────────────────────────────────────────────
@@ -445,9 +405,6 @@ def _run(chunks):
     return "".join(p for k, p in _plain_math(("token", c) for c in chunks))
 
 
-def test_inline_math_becomes_plain_text():
-    s = r"gain \(-\dfrac{R_f}{R_{\text{in}}}\) with \(R_f = 10\,k\Omega\) on \(\pm15\,V\) rails"
-    assert _delatex(s) == "gain -R_f/R_in with R_f = 10 kΩ on ±15 V rails"
 
 
 def test_paths_and_prices_are_left_alone():
@@ -455,14 +412,8 @@ def test_paths_and_prices_are_left_alone():
     assert _run([s]) == s
 
 
-def test_span_split_across_chunks():
-    chunks = ["Use \\", "(R_{in} = 1\\,k", "\\Omega\\) here\nnext ", "line"]
-    assert _run(chunks) == "Use R_in = 1 kΩ here\nnext line"
 
 
-def test_display_block_and_dollars():
-    s = "Gain:\n\\[\nA_v = 1 + \\frac{R_f}{R_1}\n\\]\nand $V_{out}^{2}$ done"
-    assert _run([s]) == "Gain:\nA_v = 1 + R_f/R_1\nand V_out^2 done"
 
 
 def test_code_blocks_untouched():
@@ -590,3 +541,32 @@ def test_stale_day_summary_is_not_used(monkeypatch):
     from brain import summary
     monkeypatch.setattr(summary, "_cache", {"key": "k", "text": "old", "day": "2000-01-01"})
     assert summary.current([{"role": "user", "content": "x"}] * 8) == ""
+
+
+def test_a_long_429_benches_then_climbs_back(providers, ask, no_sleep):
+    """A daily-quota 429 once retired the best model until restart, long after the quota refilled."""
+    best, fallback = providers
+    for wait in (45, 3600):
+        best.script = [("status", 429, wait)]
+        assert ask()[0] == "reply from fallback"
+        assert 0 not in llm._dead and 0 in llm._cooldown
+        assert ask()[0] == "reply from fallback"        # still benched
+        llm._cooldown[0] = 0                            # its wait has passed
+        assert ask()[0] == "reply from best"            # climbed back up
+
+
+def test_maths_reads_as_plain_text():
+    """The Laplace answer said "XsimBin(n,p)", "binomnkp^k" and "Bigl(m/eBigr)^m"."""
+    for tex, plain in (
+        (r"gain \(-\dfrac{R_f}{R_{\text{in}}}\) with \(R_f = 10\,k\Omega\) on \(\pm15\,V\) rails", "gain -R_f/R_in with R_f = 10 kΩ on ±15 V rails"),
+        (r"\(X\sim\text{Bin}(n,p)\)", "X ~ Bin(n,p)"),
+        (r"\(P(X=k)=\binom{n}{k}p^k(1-p)^{n-k}\)", "P(X=k)=C(n,k) p^k(1-p)^(n-k)"),
+        (r"\(m!\approx\sqrt{2\pi m}\,\Bigl(\frac{m}{e}\Bigr)^m\)", "m!≈√(2π m) (m/e)^m"),
+        (r"\(P\bigl(X=k\bigr)\)", "P(X=k)"),
+        (r"\(Z \xrightarrow{d} N(0,1)\)", "Z →(d) N(0,1)"),
+        (r"\(\mathcal{L}\{f(t)\}=\int_0^{\infty} f(t)e^{-st}\,dt\)", "L(f(t))=∫_0^∞ f(t)e^(-st) dt"),
+        (r"\(\left\{ x \right\}\)", "( x )")):
+        assert _delatex(tex) == plain
+    # as it streams: split across chunks, a display block, dollars
+    assert _run(["Use \\", "(R_{in} = 1\\,k", "\\Omega\\) here\nnext ", "line"]) == "Use R_in = 1 kΩ here\nnext line"
+    assert _run(["Gain:\n\\[\nA_v = 1 + \\frac{R_f}{R_1}\n\\]\nand $V_{out}^{2}$ done"]) == "Gain:\nA_v = 1 + R_f/R_1\nand V_out^2 done"

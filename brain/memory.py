@@ -33,7 +33,9 @@ def init_db():
 
 
 def save_message(role: str, content: str, session: str):
-    """Save one message to DB."""
+    """Save one message to DB, without card numbers or keys."""
+    from brain.guard import mask
+    content = mask(content)
     conn, cur = _connect()
     cur.execute(
         "INSERT INTO messages (role, content, timestamp, session) VALUES (?, ?, ?, ?)",

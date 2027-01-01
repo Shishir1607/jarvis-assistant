@@ -190,6 +190,12 @@ _OFFICE_RE = re.compile(
 _SEARCH_FOR_RE = re.compile(
     r"^\W*(?:(?:hey|ok|okay|jarvis|please|can you|could you)[, ]+)*(?:search (?:on |in |up )?(?:the )?"
     r"(?:web|internet|online|google|net)|google)\b(?: for| and tell me| about)?[\s,:-]+(.{4,})$", re.I | re.S)
+# "Tell me about the Statue of Unity" was left to the model: looked up one day, from memory the next.
+_ABOUT_RE = re.compile(r"^\W*(?:(?:hey|ok|okay) )?(?:jarvis\W+)?(?:please )?(?:(?:can|could|will) you )?(?:please )?"
+                       r"tell me (?:something |more |a (?:little|bit) )?about (.{3,120})$", re.I)
+# His own things, Jarvis himself, and what other tools know better.
+_HIS_OWN_RE = re.compile(r"\b(?:me|my|mine|you|your|yourself|us|our|it|this|that|these|those|him|her|them|jarvis|project|resume|"
+                         r"reminders?|weather|news|headlines|plans?|schedule|calendar|lights?|screen|laptop|phone|battery|files?|day)\b", re.I)
 _RESEARCH_RE = re.compile(
     r"^(?:(?:hey |ok )?jarvis[, ]+)?(?:please |can you |could you )?(?:research|look into|dig into|"
     r"do (?:some |a )?(?:deep )?research (?:on|into)|deep dive into)\b|\breport back\b", re.I)
@@ -501,6 +507,9 @@ def forced_tools(user_input: str, history: list = None) -> list:
     asked = _SEARCH_FOR_RE.match(text)
     if asked and not _NEWS_RE.search(text):
         return [("web_search", {"query": asked.group(1).strip(" ?.,:")[:200]})]
+    about = _ABOUT_RE.match(text)
+    if about and not _HIS_OWN_RE.search(about[1]):
+        return [("web_search", {"query": about[1].strip(" ?.,")})]
     if _RESEARCH_RE.search(text):
         return [("research_in_background", {"topic": text})]
     if _LIVE_RE.search(text) or _OFFICE_RE.search(text):

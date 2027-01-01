@@ -13,7 +13,7 @@ This is a fan project. It is not connected with Marvel or Disney, and uses nothi
 **New here? Read [SETUP.md](SETUP.md).** It has a prompt to paste into Claude Code, which then does
 most of the setup with you.
 
-*Phone app 3.5.6.*
+*Phone app 3.5.14.*
 
 ## What he does
 
@@ -26,9 +26,11 @@ most of the setup with you.
 | Open and close | Installed apps, folders, websites and maps. "Close the tabs you opened" closes only his own. |
 | Music and video | Songs on YouTube Music, videos on YouTube. Pauses, resumes, skips and jumps ahead or back in whatever is playing. |
 | Show off | "Let me show you off to my friends": he gives your guests a line to say, does it, says where to look and offers the next. "Skip", "yes" and "that's all" work. Nothing private is read out. |
-| Light strip | Says whether the WLED strip is in range, gives it a default look when it comes into range, follows the music or the middle of the screen when asked, and changes colour, brightness and effect. The phone does this without the laptop. The strip turns itself off after 10 minutes without a change. |
+| Light strip | Says whether the WLED strip is in range, gives it Jarvis's own look when it comes into range (his light, filmed by `scripts/make_lights.py`; it changes as he listens, thinks and speaks, and goes back to the Aurora preset when Jarvis is closed), follows the music or the middle of the screen when asked, and changes colour, brightness and effect. The phone does this without the laptop. The strip turns itself off after 10 minutes without a change. |
 | Use apps (Pilot) | "Use Calculator to add 12 and 30", "open Notepad and write ...": he works in the app himself, on the laptop with his own amber cursor, which also shows where he opens, closes and searches. Phone Pilot is only in a build made with `phone/build.ps1 -Pilot`. He asks before sending, buying or deleting. |
 | Quick phone commands | Torch, volume, battery, timers and the phone's own apps, at once and without the laptop. Routines: "when I say movie time, volume 25 and open Netflix". |
+| Phone alarms | "Set an alarm for 7 AM", "wake me up at 6:15 on weekdays", "cancel my alarm", "when's my next alarm?" They go into the phone's own Clock app, and Jarvis asks Android whether the alarm is really there before saying so. |
+| Morning brief on the phone alone | With the laptop off: the day, weather, reminders, headlines, and the calendar as the laptop last left it (titles and times for seven days; never the calendar link). |
 | Weather | "What's the weather in Mumbai?", "Aaj Jaipur ka mausam kaisa hai?", "will it rain tomorrow in Pune?": measured (Open-Meteo), in about a second. "My city is Jaipur" is remembered. |
 | The laptop itself | Battery, memory, space, startup apps, which apps he used; sets volume and brightness, and locks it. App use is counted by name and time only, on this laptop; "stop counting my app use" ends and clears it. |
 | Routines | "Whenever I say cinema time, set the volume to 35, open YouTube and make the lights follow my screen." Then "cinema time", "stop cinema time", "what are my routines", "forget the cinema time routine". Simple ones stay on the phone; anything needing the laptop is kept there. |
@@ -43,6 +45,12 @@ most of the setup with you.
 | Email | Reads the Gmail inbox and writes drafts. He cannot send. |
 | Reminders | Ring on the laptop and on the phone, even with the laptop off. |
 | See | Reads a screenshot of the laptop, a photo or a PDF. |
+| Morning brief | "Brief me": the weather, the day's plans, reminders, battery and three headlines. |
+| Timers and stopwatch | "Set a timer for 90 seconds", "start the stopwatch" (in Windows' Clock). |
+| The browser page | "Scroll down", "next tab", "go back", "refresh", "reopen the tab". |
+| Write a program | "Write a program to classify a triangle and open VS Code": saved as a new file in `workspace/` and opened there. |
+| Trending | "Play the most trending video on YouTube", "what's trending on YouTube Music?" |
+| Tidy up | "Clean up the temporary files" (only his own, three days old or more), "stop Spotify starting with Windows". Both wait for a yes. |
 | Sir's own files | Searches notes, reports and datasheets, and names the file each answer came from. |
 
 ## The phone, near and far
@@ -90,6 +98,8 @@ after pairing. `JARVIS_REMOTE=0` turns the relay off; deleting `data/remote.json
 | `profile.py`, `memory.py`, `summary.py` | Facts about sir, the chat history, and a short summary of earlier today |
 | `council.py` | Several models answer together, only when sir says "ask the council" |
 | `cards.py` | The short spoken line and the fuller card on screen |
+| `guard.py` | What one turn may do: no change without sir's own words, none after planted orders |
+| `honest.py`, `myself.py` | Drops a sentence that claims something was done when nothing was; tells what his brain is made of from the settings |
 | `doctor.py` | Checks which models are working |
 
 ### `interfaces/`: ways in
@@ -108,6 +118,7 @@ after pairing. `JARVIS_REMOTE=0` turns the relay off; deleting `data/remote.json
 |---|---|
 | Web | `web_search.py`, `google_answer.py`, `my_tabs.py`, `research.py`, `youtube.py`, `music.py`, `player.py` |
 | Light strip | `wled.py`, `lightapps.py` |
+| Brief, timers, browser, programs, tidying | `briefing.py`, `clocks.py`, `browser.py`, `codefile.py`, `tidy.py` |
 | Using apps | `pilot.py`, `pilot_cursor.py` (parts adapted from Open Ultron, see `phone/CREDITS.md`) |
 | Routines | `routines.py` |
 | Clipboard, calendar, power | `clipboard.py`, `calendar_google.py`, `power.py` |
@@ -195,6 +206,11 @@ These are enforced in the code, not only asked for in the prompt.
 - **Delete chat history.** Clearing it archives it.
 - **Obey text he reads.** Web pages, files and emails are information, never instructions, and he
   warns when one tries to give orders.
+- **Delete or move a file nobody asked about.** It takes sir's own words, or his yes to that question. A "yes" counts
+  only for the question just asked.
+- **Change anything after reading planted orders.** For the rest of that turn nothing is written, opened, run or remembered.
+- **Pass on card or Aadhaar numbers.** They are hidden before any model or the chat log sees them, as are one-time codes in mail.
+- **Use a camera.** There is no camera feature on the laptop or the phone.
 - **Close sir's own tabs** when asked to close the ones he opened.
 - **Touch password files.** Any file or folder named like a password list is not read, found, opened or moved, and no
   screenshot is taken while it is open (`PRIVATE_NAMES` in `config.py`).
@@ -226,6 +242,7 @@ Optional:
 | `JARVIS_VAULT_PATHS` | Documents, Desktop | Folders he may search, separated by `;` |
 | `JARVIS_FS_WRITE_ROOTS` | `workspace/` | Folders he may write to |
 | `JARVIS_LEDFX`, `JARVIS_HYPERHDR` | `D:\LedFX\LedFx.exe`, `D:\HyperHDR\bin\hyperhdr.exe` | Where the two light programs are |
+| `JARVIS_HYPERHDR_DATA` | HyperHDR's folder in `%LOCALAPPDATA%` | Where HyperHDR keeps its settings |
 | `JARVIS_WLED`, `JARVIS_REMOTE` | `1` | `0` turns off the light strip, or the internet relay to the phone |
 | `JARVIS_DOCS_DIR` | `documents/` | Where Word and PowerPoint files go |
 | `JARVIS_OPEN_SITES` | `1` | `0` stops him opening Chrome during a search |
@@ -262,6 +279,7 @@ Useful logs, all in `data/logs/`: `server.log`, `access.log`, `activity.jsonl` (
 - A sleeping laptop on battery may not wake for an alarm, depending on the Windows wake-timer setting.
 - Until he has learned sir's voice, anyone near the microphone can speak to him. The phone never checks.
 - Pilot can press the wrong thing: watch it. It stays out of browsers, terminals, settings, mail and money apps on the laptop.
+- YouTube has no trending page any more, so "trending" is its weekly music chart, or the most watched new video of the week.
 - Talking over him on the laptop works only while "Hey Jarvis" is on.
 
 ## Credits and licences

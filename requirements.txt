@@ -1,16 +1,21 @@
 # The numbers are the oldest versions known to work.
 
 # Brain: every model is reached over plain HTTP, so no provider's own package is needed.
-requests>=2.32
+requests>=2.34.2
 
 # Server
-fastapi>=0.115
+fastapi>=0.140
+starlette>=1.11.2            # with anyio, urllib3 and certifi: older ones have known security flaws
+anyio>=4.17
+urllib3>=2.8.1
+certifi>=2026.11.20
+lxml>=6.2.1
 uvicorn>=0.30
 websockets>=13
 pydantic>=2.7
-python-multipart>=0.0.9      # voice recordings sent by the page and the phone
+python-multipart>=0.0.37      # voice recordings sent by the page and the phone
 httpx>=0.27
-cryptography>=43             # the laptop's certificate, which the phone pins
+cryptography>=46.0.7             # the laptop's certificate, which the phone pins
 psutil>=6
 
 # Voice
@@ -28,10 +33,10 @@ av>=12
 ddgs>=9
 duckduckgo-search>=6
 beautifulsoup4>=4.12
-yt-dlp>=2025.1
+yt-dlp>=2026.12.12
 pymupdf>=1.24
-pypdf>=4
-pillow>=10
+pypdf>=7.4.2
+pillow>=13
 dateparser>=1.2              # "in 5 minutes", "tomorrow at noon"
 apscheduler>=3.10,<4
 
@@ -48,7 +53,7 @@ pywebview>=5
 pyinstaller>=6
 
 # Tests
-pytest>=8
+pytest>=9.1
 
 # Optional
 #   Bluetooth to the phone when there is no shared Wi-Fi:  winrt-runtime winrt-Windows.Devices.Bluetooth winrt-Windows.Devices.Bluetooth.Advertisement winrt-Windows.Devices.Bluetooth.GenericAttributeProfile winrt-Windows.Devices.Enumeration winrt-Windows.Devices.Radios winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Storage.Streams

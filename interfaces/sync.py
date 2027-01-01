@@ -8,7 +8,9 @@
 import json
 import os
 import threading
-from datetime import datetime
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 
 _lock = threading.Lock()
 
@@ -53,3 +55,41 @@ def take(items: list, session: str, path: str | None = None) -> list[str]:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(done[-5000:], f)
     return taken
+
+
+# ── what the phone needs for a brief of its own (phone/lib/brief.dart) ────────
+AHEAD = 7                   # days of calendar left with the phone
+WAIT = 3                    # seconds: the phone is waiting
+
+
+def _plans() -> dict:
+    """Titles and times only. The calendar's private link never leaves the laptop."""
+    from tools import calendar_google as cal
+    if not cal._link():
+        return {"plans": {}}
+    start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    end = start + timedelta(days=AHEAD)
+    got = cal._events(start, end)
+    if isinstance(got, str):
+        return {}
+    return {"plans": {"until": end.isoformat(), "events": [
+        {"at": at.isoformat(), "whole": whole, "title": title[:80]} for at, whole, title in got[:40]]}}
+
+
+def _home() -> dict:
+    from tools import weather
+    p = weather._place(weather.home()) if weather.home() else None
+    return {"place": {"name": p["name"], "lat": p["latitude"], "lon": p["longitude"]}} if p else {}
+
+
+def for_brief() -> dict:
+    """{"plans": ..., "place": ...}; a part that did not answer in time is left out, and the phone keeps its old one."""
+    pool, out = ThreadPoolExecutor(max_workers=2), {}
+    until = time.monotonic() + WAIT
+    for job in [pool.submit(_plans), pool.submit(_home)]:
+        try:
+            out.update(job.result(timeout=max(0.05, until - time.monotonic())))
+        except Exception as e:
+            print(f"[Jarvis] for the phone's brief: {type(e).__name__}")
+    pool.shutdown(wait=False)
+    return out

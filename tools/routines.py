@@ -5,13 +5,19 @@
 # each one reported.
 import json
 import re
+import threading
+import time
 from pathlib import Path
 
 _FILE = Path(__file__).resolve().parent.parent / "data" / "routines.json"
 MOST, STEPS = 30, 8
 _LEAD = r"^\W*(?:(?:hey|ok|okay) )?(?:jarvis\W+)?(?:please )?(?:(?:can|could|will) you )?(?:please )?"
-_WHEN = re.compile(_LEAD + r"(?:when|whenever|if|every ?time) i say\W+(?P<rest>.{4,400})$", re.I | re.S)
-_AFTER = re.compile(_LEAD + r"(?:i want you to |i'd like you to )?(?:do|start|run|use) (?:all )?(?:this|that|it|these|those|the same)(?: things)? (?:when|whenever|if|every ?time) i say\W+(?P<say>.{2,40}?)\W*$", re.I)
+_WHEN = re.compile(_LEAD + r"(?:when|whenever|if|every ?time) i (?:just |only |simply )?say\W+(?P<rest>.{4,400})$", re.I | re.S)
+# "When I say cinema mode, from now on I want you to ..." was kept as "cinema mode from now on", and "do this exact
+# task when I just say cinema mode" was agreed to by a model and kept nowhere.
+_AFTER = re.compile(_LEAD + r"(?:i want you to |i'd like you to )?(?:do|start|run|use) (?:all )?(?:(?:of )?(?:this|that|it|these|those|the)(?: (?:exact|same|very))*)(?: (?:things?|tasks?|steps?|routine))? "
+                    r"(?:when|whenever|if|every ?time) i (?:just |only |simply )?say\W+(?P<say>.{2,40}?)\W*$", re.I)
+_ALWAYS = re.compile(r"[\s,]*\b(?:from now on(?:wards)?|from today(?: on(?:wards)?)?|from here on)\b[\s,]*", re.I)
 _DROP = re.compile(_LEAD + r"(?:forget|delete|remove) (?:the |my )?(?P<say>.{2,40}?) routine\W*$", re.I)
 _LIST = re.compile(_LEAD + r"(?:what are|list|show me|tell me|what)(?: all)?(?: my| the)?(?: laptop(?:'s)?)? routines(?: do i have)?(?: on the laptop)?\W*$", re.I)
 _CUT = re.compile(r"\s*(?:[,;:]|\.(?=\s|$)|\band then\b|\bthen\b|\band\b)\s*", re.I)
@@ -52,6 +58,9 @@ def _which(step: str):
     from tools import controls, music, player, wled
     if not step or len(step) > 80:
         return None
+    from tools import briefing
+    if briefing.wanted(step):
+        return ("brief", ("brief",))
     for kind, how in (("light", wled.wanted), ("controls", controls.wanted), ("player", player.wanted), ("music", music.wanted)):
         got = how(step)
         if got:
@@ -100,6 +109,25 @@ def _named(step: str, have: dict) -> str:
     return k if k in have else next((x for x in [key(_START.sub("", k))] if x in have), "")
 
 
+_HERE = re.compile(r"[\s,]+(?:on|in|and|for) (?:(?:my|the|this) )?(?:laptop|computer|pc)\W*$", re.I)
+_LEAD_IN = re.compile(r"^\W*(?:no\b|not\b|never ?mind|cancel|stop|wait|don'?t|actually|and\b|then\b|but\b)", re.I)
+
+
+def _stop_heard(k: str, have: dict) -> str:
+    """"Stop film time" was written down as "start or stop with your time". Words that end like one of his
+    routines, after "stop", mean the one whose lights are following now; with none following, nothing is guessed."""
+    m = re.match(r"(?:start (?:or|and) )?(?:stop|end) ((?:[\w']+ ){1,3}[\w']+)$", k)
+    if not m:
+        return ""
+    from tools import lightapps
+    now = lightapps.running()
+    if not now:
+        return ""
+    last = m[1].split()[-1]
+    fits = [n for n, r in have.items() if n.split()[-1] == last and any((_which(s) or ("", ("",)))[0] == "light" and _which(s)[1][0] == now for s in r["steps"])]
+    return fits[0] if fits else ""
+
+
 def _make(rest: str):
     """The phrase, then the steps. With no pause between them, the phrase is the fewest words that leave
     only things he can do."""
@@ -122,15 +150,16 @@ def wanted(text: str, history: list | None = None):
     text = (text or "").strip()
     if not text or len(text) > 450:
         return None
-    m = _AFTER.match(text)
+    making = _ALWAYS.sub(lambda m: ", " if m.start() else "", text, count=1).strip(" ,")    # only when making one
+    m = _AFTER.match(making)
     if m:                                    # "I want you to do this when I say party time": what he just described
         for h in reversed((history or [])[-6:]):
             w = _WHEN.match(str(h.get("content", ""))) if h.get("role") == "user" else None
-            made = _make(w["rest"]) if w else None
+            made = _make(_ALWAYS.sub(", ", w["rest"], count=1)) if w else None
             if made and made[0] == "make":
                 return ("make", m["say"], made[2])
         return ("what", m["say"], [])
-    m = _WHEN.match(text)
+    m = _WHEN.match(making)
     if m:
         return _make(m["rest"])
     if _LIST.match(text):
@@ -139,6 +168,17 @@ def wanted(text: str, history: list | None = None):
     m = _DROP.match(text)
     if m:
         return ("drop", m["say"], [])
+    text = _HERE.sub("", text)               # "Film time on my laptop", written down once as "Film time and laptop"
+    if have:
+        # "Start film time. What is it? I don't know. I don't know.": the room went on talking, and a model
+        # answered that. His first sentence is the whole request when it is exactly a routine's name.
+        first, rest = (re.split(r"(?<=[.!?])\s+", text, maxsplit=1) + [""])[:2]
+        if rest and key(first) and not _LEAD_IN.match(rest):
+            stop = re.match(r"(?:stop|end|finish) (?:the |my )?(.+)$", key(first))
+            if stop and stop[1] in have:
+                return ("stop", stop[1], have[stop[1]]["steps"])
+            if _named(first, have):
+                return ("run", _named(first, have), have[_named(first, have)]["steps"])
     if not have or len(text) > 160:
         return None
     k = key(text)
@@ -148,6 +188,9 @@ def wanted(text: str, history: list | None = None):
     name = _named(text, have)
     if name:
         return ("run", name, have[name]["steps"])
+    misheard = _stop_heard(k, have)
+    if misheard:
+        return ("stop", misheard, have[misheard]["steps"])
     if any(n in k for n in have):            # "close YouTube Music and then party time"
         steps = _split(text, lambda s: _named(s, have) or _which(s))
         if steps:
@@ -167,6 +210,9 @@ def _do(step: str) -> str:
             return wled.reply(*got)
         if kind == "controls":
             return controls.reply(got)
+        if kind == "brief":
+            from tools import briefing
+            return briefing.reply()
         if kind == "player":
             return player.reply(got, None) or f"I couldn't do this one: {step}."
         if kind == "music":
@@ -179,10 +225,35 @@ def _do(step: str) -> str:
     return f"I couldn't do this one: {step}."
 
 
+_busy = threading.Lock()
+_finished = {}                       # the steps of a routine -> when it last ran to its end
+
+
 def live(steps: list):
+    """One routine at a time. Said again while it is still running, it is not done twice:
+    the second waits, and runs only if the first was stopped before its end."""
+    asked, me = time.monotonic(), tuple(steps)
+    mine = _busy.acquire(timeout=90)
+    try:
+        if _finished.get(me, -1.0) > asked:
+            yield "That is already done, sir."
+            return
+        yield from _each(steps)
+        _finished[me] = time.monotonic()
+    finally:
+        if mine:
+            _busy.release()
+
+
+def _each(steps: list):
     """Each step's result as it happens: starting the music lights takes half a minute, too long to say nothing."""
     from tools.activity import record
-    from tools import pointer
+    from tools import lightapps, pointer
+    follow = {w[1][0] for w in map(_which, steps) if w and w[0] == "light"} & {"music", "video"}
+    if follow:                               # following switches them on itself, and weak Wi-Fi made it 10 s twice
+        steps = [s for s in steps if (_which(s) or ("", ("",)))[:2] != ("light", ("on", ""))]
+    if follow == {"music"}:                  # LedFx takes 20 s to open: it does so while the other steps run
+        threading.Thread(target=lightapps.warm, daemon=True).start()
     for i, s in enumerate(steps):
         kind = (_which(s) or ("",))[0]
         pointer.doing({"controls": "controls", "player": "music_control"}.get(kind, ""))

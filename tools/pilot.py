@@ -88,6 +88,7 @@ _ASKED = [
     re.compile(_LEAD + r"(?:use|using) (?:the |my )?(?P<app>[\w .+-]{3,30}?)(?: app)? (?:to|and) (?P<task>.{3,300})$", re.I | re.S),
     re.compile(_LEAD + r"open (?:the |my )?(?P<app>[\w .+-]{3,30}?)(?: app)?,? and (?P<task>(?:then )?(?:type|write|click|press|add|"
                r"calculate|work out|multiply|divide|subtract|set|start|draw|make|create|put|select|choose|switch|find|search) .{1,300})$", re.I | re.S),
+    re.compile(_LEAD + r"open (?:the |my )?(?P<app>calculator)(?: app)?,? (?:and|then|to) (?P<task>(?=.*\d).{3,300})$", re.I | re.S),
     re.compile(_LEAD + r"in (?:the |my )?(?P<app>calculator|notepad|clock|paint|sticky notes)(?: app)?,? (?P<task>.{3,300})$", re.I | re.S),
 ]
 _IN_TASK = re.compile(r"^(?:open|start|launch|in|use|go to) (?:the |my )?(?P<app>[\w .+-]{3,30}?)(?: app)?(?:$|,? (?:and|then|to) |, )(?P<task>.*)$", re.I | re.S)
@@ -110,11 +111,22 @@ def _split(text: str):
     return None
 
 
+# "Can you try again?" after a job that failed went to a model, which worked the sum out in its head.
+_AGAIN = re.compile(_LEAD + r"(?:(?:try|do) (?:(?:it|that|this) )?(?:again|once more|one more time)|(?:re-?try|once more|one more time|again)(?: that| it)?)(?: in (?:the )?[\w ]{3,20})?\W*$", re.I)
+AGAIN_FOR = 300
+_failed = {"task": "", "at": 0.0}
+_BARE = re.compile(_LEAD + r"(?:(?:start|use|open|turn on|switch on|enter|go (?:in)?to) )?(?:the )?pilot(?: mode)?\W*$", re.I)
+
+
 def wanted(text: str) -> str:
     """The request when it is Pilot's, else ''. A named app must really be on this laptop."""
     if _waiting and time.time() - _waiting["at"] < YES_FOR and _YES.match(text or ""):
         return "yes"
     _waiting.clear()                                      # anything else takes the question back
+    if _AGAIN.match(text or "") and _failed["task"] and time.time() - _failed["at"] < AGAIN_FOR:
+        return _failed["task"]
+    if _BARE.match(text or ""):
+        return "pilot"
     # "On the laptop, use Calculator to ...": how he says it on the phone, where this is the only laptop
     text = re.sub(r"^\W+|,?\s*\b(?:on|in) (?:my|the|this) (?:laptop|computer|pc)\b,?", " ", text or "", flags=re.I).strip()
     text = re.sub(r" {2,}", " ", text)
@@ -379,14 +391,19 @@ _KEYPAD = dict(zip("0123456789+-*/=.", ("zero", "one", "two", "three", "four", "
                                         "plus", "minus", "multiply by", "divide by", "equals", "decimal separator")))
 
 
-def _type(hwnd: int, text: str, keypad=None) -> str:
-    """Real key events, each checked to be going into this window: never into what he switched to."""
+def _type(hwnd: int, text: str, keypad=None, mine=None) -> str:
+    """Real key events, each checked to be going into this window: never into what he switched to.
+    [mine] is asked about any other window in front: it may be a part of the same app (WhatsApp has two)."""
+    good = {hwnd}
     raw = text.encode("utf-16-le")
     pace = 0.015 if len(text) > 60 else 0.06              # Notepad loses letters faster than this; short ones he can follow
     shown = ""
     units = [int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2)]
     for unit in units:
-        if _halt["why"] or _user32.GetForegroundWindow() != hwnd:
+        front = _user32.GetForegroundWindow()
+        if front not in good and mine and mine():
+            good.add(front)
+        if _halt["why"] or front not in good:
             _halt["why"] = _halt["why"] or "You went to another window, sir, so I stopped typing."
             return "stopped"
         shown += chr(unit) if unit < 0xD800 else ""
@@ -548,8 +565,52 @@ def _start(app: str):
     return None
 
 
+_WENT_WRONG = re.compile(r"didn't take|couldn't|wouldn't|nothing changed|round in circles|problem in that app|please check|The window closed", re.I)
+
+
+def stopwatch(how: str) -> str:
+    """Start, pause or reset the stopwatch in Windows' Clock, by the names of its buttons; no model."""
+    if not _run.acquire(blocking=False):
+        return "I am already working in an app, sir. Say stop first."
+    _halt["why"] = ""
+    try:
+        cursor.aware()
+        tell("Opening the clock")
+        cursor.ready()
+        x = _start("clock")
+        if not x:
+            return "I couldn't open the Clock app, sir."
+        x = _awake("clock", x)
+        item = lambda *names: next((i for s in [Screen(x["hwnd"], x["title"])] for n in names for i in s.items if i[0].strip().lower() == n and i[1] not in _FIELDS), None)
+        page = item("stopwatch")
+        if page:
+            _press_control(Screen(x["hwnd"], x["title"]), page)
+            time.sleep(0.6)
+        want, after = {"start": (("start", "resume"), "pause"), "pause": (("pause", "stop"), "start"), "reset": (("reset",), "")}[how]
+        if how != "reset" and item(after):                # it is already so
+            return f"The stopwatch is {'already running' if how == 'start' else 'not running'}, sir."
+        button = item(*want)
+        if not button or not button[3]:
+            return "The stopwatch is already at zero, sir." if how == "reset" else f"I opened the clock, sir, but couldn't find its {want[0]} button."
+        _press_control(Screen(x["hwnd"], x["title"]), button)
+        for _ in range(8):
+            time.sleep(0.2)
+            if how == "reset" or item(after):
+                return {"start": "The stopwatch is running, sir.", "pause": "The stopwatch is paused, sir.", "reset": "The stopwatch is back to zero, sir."}[how]
+        return f"I pressed {want[0]} on the stopwatch, sir, but I can't see that it took."
+    except Exception as e:
+        print(f"[Jarvis] stopwatch: {type(e).__name__}: {e}")
+        return "I ran into a problem in the Clock app, sir, so I stopped."
+    finally:
+        cursor.hide(1.5)
+        tell("")
+        _run.release()
+
+
 def fly(said: str) -> str:
     """Do the request, and say what really happened."""
+    if said == "pilot":                                   # just "Pilot mode" (he looked at the window in front)
+        return "Ready, sir. Name the app and the job, such as: use Calculator to add 12 and 30."
     if not _run.acquire(blocking=False):
         return "I am already working in an app, sir. Say stop first."
     _halt["why"] = ""
@@ -560,7 +621,9 @@ def fly(said: str) -> str:
         from brain import llm
         llm.set_tier("standard")                          # a short request, but the smallest model loses its way here
         cursor.ready()
-        return _drive(said, esc)
+        done = _drive(said, esc)
+        _failed.update(task=said if said != "yes" and _WENT_WRONG.search(done) else "", at=time.time())
+        return done
     except Exception as e:
         print(f"[Jarvis] pilot failed: {type(e).__name__}: {e}")
         return "I ran into a problem in that app, sir, so I stopped."
@@ -638,18 +701,34 @@ def _sum(task: str):
     return None
 
 
-_ROOT = re.compile(r"^(?:tell me |find |work out |calculate |get |what(?:'s| is) )?(?:the )?(?:square )?root of " + _N +
-                   r"(?:,? (?:and )?(?:then )?(?P<op>add|plus|subtract|minus|multiply|times|divide) (?:it |that |the (?:result|answer) )?(?:with |by |to )?" + _N.replace("(", "(?P<b>", 1) + r"(?: (?:to|with) it)?)?\W*$", re.I)
+_OF = r"(?:(?:the )?(?P<f{0}>(?:square )?root|square) of )?(?P<n{0}>\d[\d,]*(?:\.\d+)?)(?P<s{0}> squared)?"
+_ROOT = re.compile(r"^(?:(?:tell me|find|work out|calculate|get|give me|show me|do|what(?:'s| is)) )*" + _OF.format(1) +
+                   r"(?:,? (?:and )?(?:then )?(?P<op>add|plus|subtract|minus|multiply|times|divide|divided) (?:it |that |the (?:result|answer) )?(?:with |by |to )?"
+                   + _OF.format(2) + r"(?: (?:to|with) it)?)?\W*$", re.I)
+_SIGN = {"add": "+", "plus": "+", "subtract": "-", "minus": "-", "multiply": "*", "times": "*", "divide": "/", "divided": "/"}
+
+
+def _joined(task: str) -> str:
+    """"1153 628" is how speech writes one number."""
+    return re.sub(r"(?<=\d) (?=\d{3}(?!\d))", "", task)
 
 
 def _root(task: str):
-    """(number, sign, second) for "the root of 11432 and then add 25"; sign is '' for the root alone."""
-    m = _ROOT.match(task.strip())
-    if not m or m[1].startswith("-"):
+    """("√1153628", "+", "27²") for "the root of 1153 628 and add it with the square of 27"; the sign is '' for one alone."""
+    m = _ROOT.match(_joined(task.strip()))
+    if not m:
         return None
-    op = {"add": "+", "plus": "+", "subtract": "-", "minus": "-", "multiply": "*", "times": "*", "divide": "/"}.get((m["op"] or "").lower(), "")
-    b = (m["b"] or "").replace(",", "")
-    return None if b.startswith("-") or (op == "/" and float(b) == 0) else (m[1].replace(",", ""), op, b)
+
+    def term(i):
+        n = (m[f"n{i}"] or "").replace(",", "")
+        kind = (m[f"f{i}"] or "").lower()
+        return "√" + n if kind.endswith("root") else n + "²" if kind or m[f"s{i}"] else n
+    a, op, b = term(1), _SIGN.get((m["op"] or "").lower(), ""), term(2)
+    return None if not re.search("[√²]", a + b) or (op == "/" and _worth(b) == 0) else (a, op, b)
+
+
+def _worth(t: str) -> float:
+    return float(t[1:]) ** 0.5 if t[0] == "√" else float(t[:-1]) ** 2 if t[-1] == "²" else float(t)
 
 
 def _shown(x):
@@ -660,9 +739,25 @@ def _shown(x):
 
 
 def _take_root(x, what, esc) -> str:
+    """Twice if need be, like _add_up: a key pressed while Calculator was still opening was lost, and "the root of
+    11862 plus square of 1395" ended in "don't trust what it shows". The sum itself is known either way."""
+    said = ""
+    for again in (False, True):
+        if again:
+            time.sleep(0.6)
+        said = _root_once(x, what, esc)
+        if not said.startswith(_LOST):
+            return said
+    return said
+
+
+_LOST = "Calculator didn't take the numbers"
+
+
+def _root_once(x, what, esc) -> str:
     a, op, b = what
-    root = float(a) ** 0.5
-    right = {"": root, "+": root + float(b or 0), "-": root - float(b or 0), "*": root * float(b or 0), "/": root / float(b or 1)}[op]
+    one, two = _worth(a), _worth(b) if op else 0.0
+    right = {"": one, "+": one + two, "-": one - two, "*": one * two, "/": one / (two or 1)}[op]
     near = lambda got, want: got is not None and abs(got - want) <= abs(want) * 1e-6 + 1e-9
     if not _focus(x["hwnd"]):
         return "Calculator wouldn't come to the front, sir, so I pressed nothing there."
@@ -670,19 +765,29 @@ def _take_root(x, what, esc) -> str:
     _keys("escape")
     time.sleep(0.2)
     tell("Typing")
-    for verb, texts in [("type", [a]), ("click", ["Square root"])] + ([("type", [f"{op}{b}="])] if op else []):
-        said = _step(Screen(x["hwnd"], x["title"]), verb, texts, esc)
+    steps = []
+    for sign, t, worth in [("", a, one)] + ([(op, b, two)] if op else []):
+        steps.append(("type", sign + t.strip("√²"), None))
+        if t.strip("√²") != t:
+            steps.append(("click", "Square root" if t[0] == "√" else "Square", worth))
+    if op:
+        steps.append(("type", "=", None))
+    for verb, text, worth in steps:
+        said = _step(Screen(x["hwnd"], x["title"]), verb, [text], esc)
         if _halt["why"]:
             return _halt["why"]
         if said != "ok":
             return f"I couldn't finish that in Calculator, sir: {said}."
-        if verb == "click" and not near(_shown(x), root):
+        if worth is not None and not near(_shown(x), worth) and not near(_shown(x), worth):      # it can be a moment late
             break
-    if not near(_shown(x), right):
-        return "Calculator didn't take the numbers as I typed them, sir, so don't trust what it shows."
-    first = f"The square root of {a} is {root:.4f}".rstrip("0").rstrip(".")
-    then = f"{right:.4f}".rstrip("0").rstrip(".")
-    return first + (f", and {dict(zip('+-*/', ('plus', 'minus', 'times', 'divided by')))[op]} {b} that makes {then}" if op else "") + ", sir."
+    plain = lambda v: f"{v:,.4f}".rstrip("0").rstrip(".")
+    if not near(_shown(x), right) and not near(_shown(x), right):
+        return f"{_LOST} as I typed them, sir, so don't trust what it shows. I make it {plain(right)}."
+    name = lambda t: f"the square root of {t[1:]}" if t[0] == "√" else f"the square of {t[:-1]}" if t[-1] == "²" else t
+    first = f"{name(a)[:1].upper()}{name(a)[1:]}" + (f" is {plain(one)}" if name(a) != a else "")
+    if not op:
+        return first + ", sir."
+    return first + f"{', and' if name(a) != a else ''} {dict(zip('+-*/', ('plus', 'minus', 'times', 'divided by')))[op]} {name(b)} that makes {plain(right)}, sir."
 
 
 def _add_up(x, what, esc) -> str:
@@ -742,6 +847,8 @@ def _drive(said: str, esc) -> str:
         esc.ours = time.time() + 0.4
         _keys("escape")
         time.sleep(0.15)
+    if x["title"] == "Calculator":
+        task = _joined(task)
     if not first and x["title"] == "Calculator" and _root(task):
         return _take_root(x, _root(task), esc)
     if not first and x["title"] == "Calculator" and _sum(task):

@@ -9,9 +9,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 const amber = [255, 110, 10];
-// The look the strip starts with, and "default". Keep it the same as DEFAULT in tools/wled.py.
-const defaultLook = <String, Object>{'fx': 'Colorwaves', 'col': [[255, 160, 70], [0, 0, 0], [0, 0, 0]], 'sx': 128, 'ix': 128, 'pal': 0};
-const jarvisLook = <String, Object>{'fx': 'Plasma', 'col': [[255, 70, 0], [255, 170, 45], [0, 20, 110]], 'sx': 150, 'ix': 128, 'pal': 5};
+// Jarvis himself: the orb, filmed, one moving picture for each thing he can be doing. The laptop puts
+// the files on the strip (tools/wled.py), where they stay; the layer's name says which one plays. One layer
+// only: added ones froze the strip.
+String picture(String mood) => 'jv2-$mood.gif';
+final defaultLook = <String, Object>{'fx': 'Image', 'n': picture('idle'), 'col': [amber, [0, 0, 0], [0, 0, 0]], 'sx': 128, 'ix': 0, 'pal': 0};
+// The preset the strip starts with (AURORA in tools/wled.py): wearing exactly this, it has not been told anything yet.
+const auroraLook = <String, Object>{'fx': 'Aurora', 'col': [[255, 160, 70], [0, 0, 0], [0, 0, 0]], 'sx': 24, 'ix': 128, 'pal': 50};
 const idleMinutes = 10; // the strip's own timer: dark after this long without a change
 const colours = <String, List<int>>{
   'red': [255, 0, 0], 'green': [0, 255, 0], 'blue': [0, 0, 255], 'white': [255, 255, 255],
@@ -25,6 +29,7 @@ const _lead = r'^(?:(?:hey|ok|okay|now|and|so)[ ,]+)*(?:jarvis[ ,]+)?(?:(?:can|c
 const _l = r'(?:the |my |our )?(?:room |strip |led )*(?:w[ -]?l[ -]?e[ -]?d|led strips?|leds?|light strips?|strip|lights?)(?: strips?| lights?)?';
 const _end = r'(?: (?:now|please|jarvis|for me|in my room))*[ .!?]*$';
 const _set = r'(?:set|change|turn|make|switch|put) ';
+const _looks = 'rainbow|plasma|colou?r clouds|aurora|pacifica|lake|candle|sunrise|meteor|ripple|fireworks|lightning|matrix|heartbeat|waterfall';
 final _names = (colours.keys.toList()..sort((a, b) => b.length - a.length)).join('|');
 final _said = <(String, RegExp)>[
   for (final (a, r) in [
@@ -36,6 +41,7 @@ final _said = <(String, RegExp)>[
     ('default', '$_set$_l (?:back )?(?:to |on )?(?:the |its |their |your )?(?:default|usual)(?: (?:colou?rs?|look|theme|effect|mode))?'),
     ('default', '(?:(?:set|put|play|start|use|show|go back to|switch to|change to) )?(?:the |your )?(?:default|usual|normal) (?:colou?rs? |look |theme |effect |mode )?(?:back )?(?:on )?(?:(?:on|for|of|to) )?$_l'),
     ('default', '(?:start |play )?$_l (?:back )?(?:to |on )?(?:the )?(?:default|usual|normal)(?: (?:colou?rs?|look|theme|effect|mode))?'),
+    ('effect', '(?:change|switch) $_l(?: colou?rs?| to something else)?'),
     ('effect', '(?:change|switch|set) (?:the )?(?:effect|mode|animation|pattern) (?:of|on|for) $_l'),
     ('effect', "(?:change|switch) $_l(?:'s)? (?:effect|mode|animation|pattern)"),
     ('restore', '(?:put|set|change|turn) $_l back(?: (?:to )?(?:normal|(?:how|as|the way) (?:it|they) (?:was|were)))?'),
@@ -43,13 +49,15 @@ final _said = <(String, RegExp)>[
     ('brightness', '(?:$_set)?(?:the )?brightness of $_l (?:to |at )?(\\d{1,3})(?: ?(?:%|percent))?'),
     ('down', '(?:dim $_l|$_set$_l (?:dimmer|less bright|darker))'),
     ('up', '(?:brighten $_l|$_set$_l brighter)'),
-    ('colour', '(?:$_set$_l (?:colou?r )?(?:to )?($_names)|($_names) lights)'),
+    ('colour', '(?:$_set$_l (?:colou?rs? )?(?:to )?($_names)|($_names) lights)'),
     ('effect', '(?:$_set|play |start )?$_l (?:to |on |in )?(?:the |a )?([a-z][a-z 0-9]{2,20}) (?:effect|mode)'),
+    ('effect', '(?:(?:$_set)?$_l (?:colou?rs? )?(?:to |into |on )?(?:the |a )?($_looks)(?: colou?rs?)?|($_looks) lights)'),
   ])
     (a, RegExp('$_lead$r$_end', caseSensitive: false)),
 ];
 
-final _about = RegExp(r'\b(?:(?:the|my) lights|wled|led strip|light strip|(?:the|my) strip|brightness is|colou?r (?:named|called))\b', caseSensitive: false);
+final _about = RegExp(r'\b(?:(?:the|my|our) (?:lights|leds)|lights? colou?rs?|wled|led strip|light strip|(?:the|my) strip|brightness is|colou?r (?:named|called))\b', caseSensitive: false);
+final _toDefault = RegExp(r"^\W*(?:it'?s|its|it is|set(?: it)?|that'?s|sets?|sit|put it|change(?: it)?)? ?(?:back )?to (?:the |its )?default\W*$", caseSensitive: false);
 final _it = RegExp(r'\b(?:it|them|that|the colou?r)\b(?! (?:is|was)\b)', caseSensitive: false);
 
 /// [said] is what was said before, both sides, oldest first: right after talking of the lights,
@@ -60,6 +68,7 @@ final _it = RegExp(r'\b(?:it|them|that|the colou?r)\b(?! (?:is|was)\b)', caseSen
   if (text.length > 90) return null;
   bool about(int from, int to) => said.reversed.skip(from).take(to - from).any((t) => _about.hasMatch(t.length > 300 ? t.substring(0, 300) : t));
   final last = about(0, 2);
+  if ((last || about(2, 4)) && _toDefault.hasMatch(text)) return ('default', ''); // "Set to default" is heard as "It's to default"
   if ((last || about(2, 4)) && !RegExp(_l, caseSensitive: false).hasMatch(text)) {
     final got = _match(_it.hasMatch(text) ? text.replaceFirst(_it, 'the lights') : '${text.replaceFirst(RegExp(r'[ .!?]+$'), '')} on the lights');
     return last || !const ['on', 'off', 'stay'].contains(got?.$1) ? got : null;
@@ -109,17 +118,25 @@ class Wled extends ChangeNotifier {
 
   /// Look now and every 20 s while Jarvis is on screen.
   void start() {
+    _opened = true;
+    _shut = false;
     _timer?.cancel();
     look();
     _timer = Timer.periodic(const Duration(seconds: 20), (_) => look());
   }
 
-  void stop() {
+  /// He has left the screen: the lights go back to sir's Aurora now.
+  Future<void> stop() async {
     _timer?.cancel();
     _timer = null;
+    _shut = true;
+    for (var tries = 3; tries > 0 && _shut && !await look(); tries--) {}
   }
 
+  bool _shut = false;
+
   Future<List<String>> _askWifi() async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return []; // tests never touch a real strip
     final found = <String>[];
     try {
       final s = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
@@ -217,7 +234,16 @@ class Wled extends ChangeNotifier {
             _ver = '${info['mac']} ${info['ver']}';
             _state = state;
             await _keep({'ip': a, 'seen': at, 'boot': boot});
-            if (on && info['live'] != true && greet() && fresh) await _wear(defaultLook, state);
+            if (_opened) await _effect('Aurora'); // its list of effects, or Aurora cannot be recognised
+            final told = !_opened || !_starting(state);
+            if (on) _opened = false; // opened in the dark: his look when they come on
+            if (!on || info['live'] == true || !greet()) break;
+            if (_shut) {
+              final fx = _usual(state) ? await _effect('Aurora') : null;
+              if (fx != null) await _put({'transition': 10, 'seg': {...auroraLook, 'n': '', 'fx': fx.$1}}); // its timer runs on
+            } else if (fresh || !told) {
+              await _wear(defaultLook, state);
+            }
             break;
           } catch (_) {}
         }
@@ -254,7 +280,7 @@ class Wled extends ChangeNotifier {
       await _keep({'effects': await _http(ip, '/json/effects') as List, 'effects_of': _ver});
     }
     final all = [for (final n in _kept!['effects'] as List) n.toString()];
-    final want = name.toLowerCase().trim();
+    final want = name.toLowerCase().trim().replaceAll('colour', 'color');
     for (final ok in <bool Function(String)>[(n) => n == want, (n) => n.startsWith(want), (n) => n.contains(want)]) {
       final i = all.indexWhere((n) => ok(n.toLowerCase()));
       if (i >= 0 && want.isNotEmpty) return (i, all[i]);
@@ -264,12 +290,58 @@ class Wled extends ChangeNotifier {
 
   static List _colour(Map s) => (((s['seg'] as List).first['col'] as List).first as List).take(3).toList();
 
-  /// Is it wearing the default look already?
-  bool _usual(Map s) {
-    final seg = (s['seg'] as List).first as Map;
-    final names = _kept?['effects'] as List? ?? const [];
-    final fx = names.indexOf(defaultLook['fx']);
-    return fx >= 0 && seg['fx'] == fx && seg['pal'] == defaultLook['pal'];
+  bool _opened = false; // the app has just come on screen
+
+  bool _runs(Map s, Object? effect) {
+    final fx = (_kept?['effects'] as List? ?? const []).indexOf(effect);
+    return fx >= 0 && ((s['seg'] as List).first as Map)['fx'] == fx;
+  }
+
+  /// Is it wearing Jarvis's look already, in any mood?
+  bool _usual(Map s) => _runs(s, defaultLook['fx']) && '${((s['seg'] as List).first as Map)['n']}'.startsWith('jv');
+
+  /// Is it as it starts by itself, with nothing asked of it yet?
+  bool _starting(Map s) =>
+      _runs(s, auroraLook['fx']) && const ['pal', 'sx', 'ix'].every((k) => ((s['seg'] as List).first as Map)[k] == auroraLook[k]);
+
+  String _want = 'idle', _shown = 'idle';
+  bool _changing = false;
+
+  /// What Jarvis is doing: the lights follow, if they are his now. Off, a colour he picked, a film: hands off.
+  Future<void> mood(String doing) async {
+    _want = doing;
+    if (_changing) return;
+    _changing = true;
+    for (var tries = 5; tries > 0 && _want != _shown; tries--) {
+      try {
+        await _follow();
+      } catch (_) {
+        _shown = ''; // weak Wi-Fi lost it for half a minute: again soon
+        await Future.delayed(const Duration(seconds: 3));
+      }
+    }
+    _changing = false;
+  }
+
+  Future<void> _follow() async {
+    while (_want != _shown) {
+      if (_want == 'idle') {
+        await Future.delayed(const Duration(milliseconds: 900)); // between hearing, thinking and speaking there are gaps
+        if (_want != 'idle') continue;
+      }
+      final now = _shown = _want;
+      if (!inRange || !on || !greet()) continue;
+      final both = await _http(ip, '/json/si') as Map;
+      final s = both['state'] as Map;
+      if (s['on'] != true || (both['info'] as Map?)?['live'] == true || !_usual(s)) continue;
+      if (((s['seg'] as List).first as Map)['n'] == picture(now)) continue;
+      final counting = (s['nl'] as Map?)?['on'] == true; // "keep the lights on" stopped the timer: leave it stopped
+      await _http(ip, '/json/state', {'seg': {'id': 0, 'n': picture(now)}, if (counting) 'nl': {'on': false}});
+      if (counting) {
+        await Future.delayed(const Duration(milliseconds: 300));
+        await _http(ip, '/json/state', {'nl': {'on': true, 'dur': idleMinutes, 'mode': 0, 'tbri': 0}});
+      }
+    }
   }
 
   Future<void> _wear(Map<String, Object> what, [Map<String, dynamic>? before]) async {
@@ -280,7 +352,7 @@ class Wled extends ChangeNotifier {
           'bri': before['bri'],
           'seg': [
             for (final s in before['seg'] as List)
-              {for (final k in ['id', 'col', 'fx', 'sx', 'ix', 'pal']) if ((s as Map).containsKey(k)) k: s[k]},
+              {for (final k in ['id', 'n', 'col', 'fx', 'sx', 'ix', 'pal']) if ((s as Map).containsKey(k)) k: s[k]},
           ],
         },
       });
@@ -300,12 +372,14 @@ class Wled extends ChangeNotifier {
           final s = await _http(ip, '/json/state') as Map;
           return "The WLED is in range, sir; it is ${s['on'] == true ? 'on' : 'off'}, brightness ${((s['bri'] as num) / 2.55).round()}%.";
         case 'on' || 'off':
-          return "The lights are ${(await _put({'on': action == 'on'}))['on'] == true ? 'on' : 'off'}, sir.";
+          final got = await _put({'on': action == 'on'});
+          if (on && _starting(got)) await _wear(defaultLook, got); // just powered up: Jarvis's look, not the strip's
+          return "The lights are ${on ? 'on' : 'off'}, sir.";
         case 'stay':
           await _put({'on': true, 'nl': {'on': false}});
           return 'The lights will stay on until you turn them off, sir.';
         case 'jarvis':
-          await _wear(jarvisLook, _state);
+          await _wear(defaultLook, _state);
           return 'The lights are in my colours, sir.';
         case 'default':
           await _wear(defaultLook, _state);
@@ -325,6 +399,9 @@ class Wled extends ChangeNotifier {
           if (rgb == null) return "I couldn't do that, sir: I have no colour called $value.";
           final got = await _put({'on': true, 'seg': {'col': [rgb], 'fx': 0, 'pal': 0}});
           return listEquals(_colour(got), rgb) ? 'The lights are ${value.toLowerCase()}, sir.' : 'The strip kept its colour, sir.';
+        case 'effect' when value.toLowerCase() == 'aurora':
+          await _wear({...auroraLook, 'sx': 25}, _state); // asked for, so not taken for the strip's own start
+          return 'The lights are running Aurora, sir.';
         case 'effect':
           final fx = await _effect(value);
           if (fx == null) return "I couldn't do that, sir: the strip has no effect called $value.";

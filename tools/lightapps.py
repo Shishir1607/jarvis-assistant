@@ -9,6 +9,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -17,10 +18,13 @@ from ctypes import wintypes
 LEDFX = os.getenv("JARVIS_LEDFX", r"D:\LedFX\LedFx.exe")
 HYPER = os.getenv("JARVIS_HYPERHDR", r"D:\HyperHDR\bin\hyperhdr.exe")
 LEDFX_API, HYPER_API = "http://127.0.0.1:8888/api", "http://127.0.0.1:8090/json-rpc"
-# How far down the screen the strip looks. His idea, after the top edge kept landing on black bars.
+# How far down the screen the strip looks. The top edge keeps landing on black bars.
 MIDDLE = (0.35, 0.65)
 STRIP, FIRST_EFFECT = "jarvis-strip", "wavelength"
-HYPER_DB = os.path.join(os.environ.get("LOCALAPPDATA", ""), "HyperHDR", "db", "hyperhdr.db")
+# HyperHDR's settings. If it was set up from inside another app (the Claude app, say), they may be in that app's
+# own copy of AppData, and there is no strip to send to: copy them to a folder and name it in JARVIS_HYPERHDR_DATA.
+HYPER_DATA = os.getenv("JARVIS_HYPERHDR_DATA") or os.path.join(os.environ.get("LOCALAPPDATA", ""), "HyperHDR")
+HYPER_DB = os.path.join(HYPER_DATA, "db", "hyperhdr.db")
 _quiet = {"creationflags": 0x08000000, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
 
@@ -55,7 +59,15 @@ def _hyper_up() -> bool:
     return _up(lambda: _call(HYPER_API, {"command": "serverinfo"}, timeout=1.5))
 
 
+_starting = threading.Lock()         # opened ahead by warm() and asked for at the same moment: still only one copy
+
+
 def _start(exe: str, args: list[str], up, wait: int = 30) -> bool:
+    with _starting:
+        return _start_one(exe, args, up, wait)
+
+
+def _start_one(exe: str, args: list[str], up, wait: int) -> bool:
     if up():
         return True
     if not os.path.isfile(exe):
@@ -119,8 +131,13 @@ def _screen() -> str:
 
 def _hyper_settings(ip: str) -> None:
     """The strip's address (it changes with the Wi-Fi) and no camera. Only while HyperHDR is closed."""
+    if not os.path.isfile(HYPER_DB):
+        raise RuntimeError("HyperHDR has lost its settings")
     db = sqlite3.connect(HYPER_DB)
     try:
+        row = db.execute("select config from settings where type='device'").fetchone()
+        if not row or json.loads(row[0]).get("type") != "wled":
+            raise RuntimeError("HyperHDR has lost the strip")
         for kind, new in (("device", {"host": ip, "brightnessMaxLevel": 85}),      # at 128 a bright scene drew 1,048 mA
                            ("videoGrabber", {"device": "none, the screen only"}),
                            ("systemGrabber", {"device": _screen()}),
@@ -172,12 +189,14 @@ def start(mode: str, ip: str, effect: str = "") -> str:
             _close_ledfx()
             _close_hyper()                                   # asked again: the video may be on the other screen now
             _hyper_settings(ip)
-            if not _start(HYPER, ["--service"], _hyper_up):
+            if not _start(HYPER, ["--service", "--userdata", HYPER_DATA], _hyper_up):
                 return "HyperHDR did not start"
             for part, on in (("VIDEOGRABBER", False), ("SYSTEMGRABBER", True)):
                 _hyper(command="componentstate", componentstate={"component": part, "state": on})
         return ""
-    except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error) as e:
+    except RuntimeError as e:
+        return str(e)[:140]
+    except (OSError, ValueError, KeyError, sqlite3.Error) as e:
         return f"{type(e).__name__}: {e}"[:140]
 
 

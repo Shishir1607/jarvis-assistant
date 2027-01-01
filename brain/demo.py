@@ -141,9 +141,9 @@ def finish() -> str:
 
 def _his_alone(text: str) -> bool:
     """Something that works the laptop or shows what is his, in a guest's own words."""
-    from tools import calendar_google, clipboard, controls, pilot, power, routines
+    from tools import calendar_google, chat_app, clipboard, controls, pilot, power, routines
     return (any(rx.match(text) for _, rx in power._RX) or bool(re.search(r"\b(?:shut ?down|reboot|restart|hibernate)\b", text, re.I))
-            or any(m.wanted(text) for m in (controls, clipboard, calendar_google, routines, pilot)))
+            or any(m.wanted(text) for m in (controls, clipboard, calendar_google, routines, chat_app, pilot)))
 
 
 def _which(text: str) -> int:
@@ -153,11 +153,28 @@ def _which(text: str) -> int:
     return best if best >= 0 and SequenceMatcher(None, plain(text), plain(_on["left"][best][0])).ratio() >= 0.72 else -1
 
 
-def turn(text: str, answer):
+def catch_up(history) -> None:
+    """Lines said to the phone while it was on its own never came through here, so "Turn the lights blue" was
+    offered three times, twice after it had been done. What he said since the show began counts, wherever he said it."""
+    rows = list(history or [])
+    began = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].get("role") == "assistant" and "I'll give you a line to say" in str(rows[i].get("content"))), None)
+    if began is None or not active():
+        return
+    since = [{"role": m.get("role"), "content": str(m.get("content") or "")[:600]} for m in rows[began + 1:]]
+    for m in since:
+        at = _which(m["content"]) if m["role"] == "user" else -1
+        if at >= 0:
+            _on["left"].pop(at)
+    if since:
+        _on["said"] = since
+
+
+def turn(text: str, answer, history=None):
     """One guest's turn. answer(text, history) is Jarvis's ordinary way of answering."""
     if starts(text):
         yield "token", begin(text)
         return
+    catch_up(history)
     _on["at"] = time.time()
     if _STOP.match(text):
         yield "token", finish()

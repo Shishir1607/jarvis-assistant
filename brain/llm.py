@@ -1122,7 +1122,35 @@ def _offer_pages(asked: str, said: str) -> str:
     return f"\n\nGoogle's results are on your screen, sir. {OFFER}{names[0]} or {names[1]}?"
 
 
+def _lights_and_no_more(said: str, results: list) -> str:
+    """"I have set the volume to 50%, opened YouTube, and the lights are now following", when only the lights
+    had been touched. What was done, and that the rest was not; '' when the reply is true."""
+    from tools import wled
+    ran = " ".join(n for n, _ in results)
+    said = said.replace("\u2019", "'")
+    opened = re.search(r"\b(?:i(?:'ve| have)? |, |and |^)(?:now |just )?opened\b|\bis (?:now )?open(?:ing)?\b|\bopening\b", said, re.I)
+    volume = re.search(r"\bvolume\b[^.]{0,20}\b(?:at|to)\b|\b(?:set|turned|changed)\b[^.]{0,20}\bvolume\b", said, re.I)
+    if (opened and not re.search(r"open|music|search|shell|code|command", ran)) or (volume and not re.search(r"volume|control|shell|code|command", ran)):
+        lit = next((str(r) for n, r in reversed(results) if n == "light_strip"), "")
+        return wled.spoken(lit) + " I haven't done the rest of it, sir." if lit else "I haven't done that yet, sir. Please say it once more."
+    return ""
+
+
 def stream_final(user_input: str, history: list, on_tool=None, interface: str = "voice", _guest: bool = False):
+    """Every interface's way in: one turn, inside the limits brain/guard.py sets for it."""
+    if _guest:                                  # a line of the show, inside a turn that has begun already
+        yield from _stream_turn(user_input, history, on_tool, interface, True)
+        return
+    from brain import guard
+    user_input = guard.mask(user_input or "")
+    guard.begin(user_input, history)
+    try:
+        yield from _stream_turn(user_input, history, on_tool, interface)
+    finally:
+        guard.end()
+
+
+def _stream_turn(user_input: str, history: list, on_tool=None, interface: str = "voice", _guest: bool = False):
     """
     Generator for every interface: ('meta', name) status lines + ('token', text).
     Routes to the council when the question earns it (see brain/council.py);
@@ -1136,7 +1164,7 @@ def stream_final(user_input: str, history: list, on_tool=None, interface: str = 
         return
     user_input = heard.fix(user_input)      # "cloud code" -> "Claude Code"
     if not _guest and (demo.active() or demo.starts(user_input)):      # showing him off to friends and family
-        yield from demo.turn(user_input, lambda text, said: stream_final(text, said, on_tool, interface, True))
+        yield from demo.turn(user_input, lambda text, said: stream_final(text, said, on_tool, interface, True), history)
         return
     guest = _guest and not demo.scripted()  # the show's own lines may open a page, work an app, set the volume
     from tools.shell import note_turn
@@ -1174,6 +1202,25 @@ def stream_final(user_input: str, history: list, on_tool=None, interface: str = 
         else:
             yield ("token", routines.reply(plan))
         return
+    from brain import myself
+    brain_is = myself.wanted(user_input, history)
+    if brain_is:                     # "what does your brain consist of?": from the settings, never made up
+        yield ("token", myself.reply(brain_is))
+        return
+    from tools import codefile
+    program = None if _guest else codefile.wanted(user_input, history)
+    if program:                      # "write a program to ... and open VS Code": a real file, opened there
+        if on_tool:
+            on_tool("write_file", {"what": program[0]})
+        yield ("meta", "write_file")
+        made = codefile.reply(program)
+        try:
+            from tools.activity import record
+            record("program", {"what": program[0]}, made[-200:])
+        except Exception:
+            pass
+        yield ("token", made)
+        return
     from tools import webpage
     about = None if guest else webpage.wanted(user_input, history)
     if about:                        # "open a web page about him": found and opened in code
@@ -1201,7 +1248,28 @@ def stream_final(user_input: str, history: list, on_tool=None, interface: str = 
             pass
         yield ("token", said)
         return
-    from tools import pilot
+    from tools import chat_app, pilot
+    chat = None if _guest else chat_app.wanted(user_input)
+    if chat:                         # "type a message in WhatsApp saying ...": typed in code, sent only on his yes
+        if on_tool:
+            on_tool("pilot", {"task": "WhatsApp"})
+        yield ("meta", "pilot")
+        said = chat_app.reply(chat)
+        try:
+            from tools.activity import record
+            record("whatsapp", {"what": chat[0]}, said[:300])
+        except Exception:
+            pass
+        yield ("token", said)
+        return
+    from tools import clocks
+    clock = None if _guest else clocks.wanted(user_input)
+    if clock:                        # a stopwatch, a timer of any length, or both at once
+        if on_tool:
+            on_tool("timer", {"what": str(clock)})
+        yield ("meta", "timer")
+        yield ("token", clocks.reply(clock))
+        return
     job = "" if guest else pilot.wanted(user_input)
     if job:                          # "use Calculator to add 12 and 30": done in the app itself
         if on_tool:
@@ -1217,11 +1285,17 @@ def stream_final(user_input: str, history: list, on_tool=None, interface: str = 
         return
     from tools import music, player, wled
     light = wled.wanted(user_input, history)
+    clock_too = None if light else re.match(r"(.{4,80}?[.?!,]|.{4,80}? and) *((?:what(?:'s|\u2019s| is)?|tell me) (?:that |the )?time(?: is it| now)?)\W*$", user_input, re.I)
+    if clock_too:                    # "Change the lights. What's that time?": both, or a model says the first was done
+        light = wled.wanted(re.sub(r"\W*(?: and)?$", "", clock_too[1]), history)
     if light:                        # the light strip: done in code, then read back from the strip
         if on_tool:
             on_tool("light_strip", {"action": light[0], "value": light[1]})
         yield ("meta", "light_strip")
         lit = wled.reply(*light)
+        if clock_too:
+            from datetime import datetime
+            lit = f"It's {datetime.now():%I:%M %p}, sir. ".replace("It's 0", "It's ") + lit
         try:
             from tools.activity import record
             record("light_strip", {"action": light[0], "value": light[1]}, lit)
@@ -1242,6 +1316,14 @@ def stream_final(user_input: str, history: list, on_tool=None, interface: str = 
             pass
         yield ("token", said)
         return
+    from tools import youtube
+    trend = youtube.wanted(user_input)
+    if trend:                        # "the most trending video": it read out news headlines
+        if on_tool:
+            on_tool("youtube_videos", {"query": "trending " + trend[0]})
+        yield ("meta", "youtube_videos")
+        yield ("token", youtube.reply(trend))
+        return
     song = music.wanted(user_input)
     if song:                         # named, or on his screen: found and played in code
         if on_tool:
@@ -1255,8 +1337,8 @@ def stream_final(user_input: str, history: list, on_tool=None, interface: str = 
             pass
         yield ("token", reply)
         return
-    from tools import calendar_google, clipboard, controls, laptop, power, reminders, weather
-    for name, how in (("power", power), ("calendar", calendar_google), ("clipboard", clipboard), ("reminder", reminders), ("weather", weather), ("laptop", laptop), ("controls", controls)):
+    from tools import briefing, browser, calendar_google, clipboard, controls, laptop, office, power, reminders, tidy, weather
+    for name, how in (("power", power), ("laptop", tidy), ("brief", briefing), ("open_app_or_folder", office), ("browser", browser), ("calendar", calendar_google), ("clipboard", clipboard), ("reminder", reminders), ("weather", weather), ("laptop", laptop), ("controls", controls)):
         asked = None if (guest if name == "controls" else _guest) and name != "weather" else how.wanted(user_input)
         if asked:                    # measured, not searched for: no model
             if on_tool:
@@ -1307,9 +1389,10 @@ def stream_final(user_input: str, history: list, on_tool=None, interface: str = 
         yield ("token", reply)
         return
     noted = []
-    searched, said_all = [], []
+    searched, said_all, ran = [], [], []
 
     def tool_seen(name, args):
+        ran.append(name)
         if name == "web_search":
             searched.append(1)
         if name == "remember_about_me" and isinstance(args, dict):
@@ -1347,6 +1430,10 @@ def stream_final(user_input: str, history: list, on_tool=None, interface: str = 
         text = "".join(p for k, p in held if k == "token").strip()
         if re.match(r"(?:NOT )?(?:DONE|IN RANGE): ", text):       # the tool's own words, read out
             held = [h for h in held if h[0] != "token"] + [("token", wled.spoken(text))]
+        elif not forced:
+            only = _lights_and_no_more(text, results)
+            if only:
+                held = [h for h in held if h[0] != "token"] + [("token", only)]
         yield from held
 
     def opening_checked():
@@ -1379,13 +1466,34 @@ def stream_final(user_input: str, history: list, on_tool=None, interface: str = 
                 "Nothing has been changed yet, sir. Tell me what and when, like \"remind me to call home at 6 PM\"."))]
         yield from held
 
-    for kind, payload in (lights_checked() if any(wled.near(history + [{"role": "user", "content": user_input}]))
+    def chat_checked(stream):
+        """"I've entered it into the open WhatsApp conversation", three times over, with nothing typed."""
+        held = list(stream)
+        if not results and chat_app.claims("".join(p for k, p in held if k == "token"), history + [{"role": "user", "content": user_input}]):
+            held = [h for h in held if h[0] != "token"] + [("token", (
+                "I haven't typed or sent anything, sir. Say: type in WhatsApp, and then the message."))]
+        yield from held
+
+    def made_checked():
+        """"The draft document is ready, sir": it was, but not what it was called, where it was or that it was open."""
+        from tools import office as _office
+        held = list(_retry_all_down(make_stream))
+        made = [_office.spoken(str(r)) for n, r in results if n in ("create_document", "create_presentation")]
+        if any(made):
+            held = [h for h in held if h[0] != "token"] + [("token", " ".join(m for m in made if m))]
+        yield from held
+
+    near_chat = re.search(r"\bwhats ?app\b", " ".join(str(m.get("content") or "")[:400] for m in history[-4:]) + " " + user_input, re.I)
+    from brain import honest
+    from tools import office as _docs
+    for kind, payload in honest.kept((chat_checked if near_chat else iter)(made_checked() if _docs._asked_for_it() and re.search(r"\b(?:make|create|write|prepare|generate|build)\b", user_input, re.I)
+                          else lights_checked() if any(wled.near(history + [{"role": "user", "content": user_input}]))
                           else reminders_checked() if re.search(r"\bremind", user_input, re.I)
                           and not any(n == "check_reminders" for n, _ in forced or [])
                           else opening_checked() if re.match(r"\W*(?:jarvis\W+)?(?:please )?(?:can you |could you )?(?:open|launch|show me)\b", user_input, re.I)
                           and not forced
                           else closing_checked() if re.search(r"\b(?:close|volume|brightness|shut ?down|restart|reboot|power off|switch off)\b", user_input, re.I) and len(user_input) < 160
-                          else _retry_all_down(make_stream)):
+                          else _retry_all_down(make_stream)), user_input, lambda: bool(ran or results)):
         if kind == "token" and results and all(n == "set_reminder" for n, _ in results):
             # The model's own wording of a reminder left out the time, or gave one that was
             # not what got saved. The sentence below is built from the saved row.
@@ -1499,6 +1607,9 @@ def _news_reply(forced: list, on_tool=None):
                     if rows.startswith("News search failed") else rows)
         else:
             body = "\n".join(f"- {t}" for _, _, t in rows[:per])
+        if not isinstance(rows, str):
+            from tools import web_search as _ws
+            _ws.offer((_ws.CHOICES["pages"] if parts else []) + list(_ws.LINKS[:per]))     # "open the first one" is the first of these
         label = _NEWS_SECTIONS.get(query.lower())
         if label and len(forced) > 1:
             parts.append(f"{label}:\n{body}")

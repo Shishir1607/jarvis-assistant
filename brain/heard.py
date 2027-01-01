@@ -17,9 +17,19 @@ _JARVIS = re.compile(
     r"jarvice|charvis|zarvis)\b|जार्विस|जर्विस|जार्विश|जार्वीस|जरविस", re.I)
 
 
+# "I want you to tell me about X" is "tell me about X": every tool looks for the plain request.
+_WANT_YOU = re.compile(r"^(\W*(?:(?:hey|ok|okay)[ ,]+)?(?:jarvis[ ,.!]+)?)i(?: want|'d like| would like| need) you to (?=\w)", re.I)
+
+
+# "Set the light color to blue" was written down as "satellite color to blue".
+_SATELLITE = re.compile(r"^(\W*(?:(?:hey|ok|okay)[ ,]+)?(?:jarvis[ ,.!]+)?)satellites? (?=colou?rs? to \w)", re.I)
+
+
 def fix(text: str) -> str:
     text = _CLAUDE_CODE.sub("Claude Code", _JARVIS.sub("Jarvis", text or ""))
     text = _ESP32.sub("ESP32", text)
+    text = _WANT_YOU.sub(r"\1", text)
+    text = _SATELLITE.sub(r"\1set the light ", text)
     if _ANTIGRAVITY.search(text) and _CODING.search(_ANTIGRAVITY.sub("", text)):
         text = _ANTIGRAVITY.sub("Google Antigravity", text)
         text = re.sub(r"\bGoogle Google\b", "Google", text)

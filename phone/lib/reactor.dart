@@ -28,6 +28,19 @@ const _dots = 1500, _tau = math.pi * 2;
 int? frameGap({required bool busy, required bool visible, required bool resting}) =>
     !visible || (resting && !busy) ? null : (busy ? 0 : 28);
 
+/// What he is doing has a colour, the same as on the laptop and the light strip: amber when quiet, blue
+/// listening, a darker ember thinking, bright gold speaking. He is drawn in amber and turned by this: each row says
+/// how much red, green and blue goes into the new red, green and blue.
+const _amber = <double>[1, 0, 0, 0, 1, 0, 0, 0, 1];
+@visibleForTesting
+List<double> hueFor(HudState s) => switch (s) {
+      HudState.listening => const [0, 0, .55, 0, .75, 0, 1, 0, 0],
+      HudState.thinking => const [.85, 0, 0, 0, .42, 0, 0, 0, .12],
+      HudState.speaking => const [1, 0, 0, .18, 1.1, 0, .05, 0, 1.1],
+      _ => _amber,
+    };
+
+/// His own clock, for the dust behind him: it moves, slows and stops exactly when he does.
 final dustClock = ValueNotifier<double>(0);
 
 /// "add some particles moving"), so he is not alone in the dark: nearer motes bigger and faster,
@@ -366,6 +379,8 @@ class Light {
   String _name = 'home';
   double _mix = 1, _boot = 0, _voice = 0, _think = 0, _listen = 0, _open = 0, _phase = 0, _t = 0, _dim = 1;
 
+  List<double> _hue = _amber;
+
   bool get moving => _mix < 1 || _boot < 1;
 
   /// Fly from wherever every point is now into another shape.
@@ -403,6 +418,11 @@ class Light {
     _think = e(_think, s == HudState.thinking ? 1 : 0, 4);
     _listen = e(_listen, s == HudState.listening ? 1 : 0, 4);
     _open = e(_open, _name == 'home' ? 0 : 1, 2.6);
+    final tone = hueFor(s);
+    if (!identical(_hue, tone)) {
+      _hue = [for (var i = 0; i < 9; i++) e(_hue[i], tone[i], 5)];
+      if ([for (var i = 0; i < 9; i++) (_hue[i] - tone[i]).abs()].every((d) => d < .004)) _hue = tone;
+    }
     _dim = e(_dim, s == HudState.offline ? .3 : 1, 3);
     _mix = math.min(1, _mix + dt / 1.35);
     _boot = math.min(1, _boot + dt / 1.6);
@@ -502,6 +522,14 @@ class _Painter extends CustomPainter {
     // His rings swing out to 1.25 times R, so 0.8 keeps all of him inside the box he was given.
     final R = size.width / 2 * .8, on = h._dim * h._boot;
     canvas.translate(size.width / 2, size.height / 2);
+    final q = h._hue, tinted = !identical(q, _amber); // quiet, he costs nothing extra
+    if (tinted) {
+      canvas.saveLayer(
+          Rect.fromCircle(center: Offset.zero, radius: R * 1.9),
+          Paint()
+            ..blendMode = BlendMode.plus
+            ..colorFilter = ColorFilter.matrix([q[0], q[1], q[2], 0, 0, q[3], q[4], q[5], 0, 0, q[6], q[7], q[8], 0, 0, 0, 0, 0, 1, 0]));
+    }
     void glow(double r, List<Color> c, List<double> at) => canvas.drawCircle(
         Offset.zero,
         r,
@@ -520,6 +548,10 @@ class _Painter extends CustomPainter {
       const Color(0xFFFFB84A).withValues(alpha: .62 * hot),
       const Color(0x00FF7A10),
     ], const [0, .22, 1]);
+    if (!tinted) return;
+    canvas.restore();
+    // White cannot be turned without going dull, so his white-hot middle is lit again on top.
+    glow(R * .26, [Color.fromRGBO(255, 244, 225, .85 * hot), Color.fromRGBO(255, 244, 225, .25 * hot), const Color(0x00FFF4E1)], const [0, .4, 1]);
   }
 
   @override

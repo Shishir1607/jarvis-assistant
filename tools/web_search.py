@@ -67,6 +67,9 @@ def news(query: str, days: int = 7, limit: int = 8) -> str:
 _IST = timezone(timedelta(hours=5, minutes=30))
 
 
+LINKS = []                  # the pages behind the last headlines: [(headline, url, headline)]
+
+
 def headlines(query: str, days: int = 7, limit: int = 8, _retry: bool = False):
     """[(time in IST, publication, headline)], most important or newest first,
     or a sentence saying why there are none. Also puts the list on screen."""
@@ -131,6 +134,8 @@ def headlines(query: str, days: int = 7, limit: int = 8, _retry: bool = False):
     if not rows:
         return f"No news about '{query}' in the past {days} days."
 
+    # Dates in Indian time: a story from this morning showed as yesterday in UTC.
+    LINKS[:] = [(t, link, t) for _, _, t, link in rows if link.startswith("http")]
     rows = [(w.astimezone(_IST), s, t) for w, s, t, _ in rows]
     order = "most important first" if front_page else "newest first"
     from brain import cards
@@ -213,7 +218,15 @@ def site_name(url: str, title: str = "") -> str:
     return base.upper() if len(base) <= 3 else base.replace("-", " ").title()
 
 
-_NTH = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2}
+_NTH = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4, "5th": 4}
+
+
+def offer(pages: list) -> None:
+    """[(name, url, title)] he was just told about, so "open the first one" means these. After the news he was
+    given a page from a search eight minutes before."""
+    CHOICES.update(pages=list(pages), at=time.time())
+
+
 _PICK = re.compile(r"^(?:(?:ok|okay|yes|yeah|sure|jarvis|please)[ ,]+)*(?:(?:can|could) you )?(?:please )?"
                    r"(?:open|go to|go with|show(?: me)?|take me to|visit)?\s*(?:the |up )*(.+?)"
                    r"(?:[ ,]+(?:please|jarvis|sir|then|for me))*[ .!?]*$", re.I)
@@ -228,7 +241,7 @@ def pick(text: str, offered: bool):
         return None
     m = _PICK.match(text)
     said = m.group(1).lower() if m else ""
-    n = re.match(r"(first|second|third|1st|2nd|3rd)\b(?: (?:one|link|result|page|site|website|web page|article))?(?: you.*)?$", said)
+    n = re.match(r"(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)\b(?: (?:one|link|result|page|site|website|web page|article|video|song|news|story|headline))?(?: (?:that )?you.*| on .*| from .*)?$", said)
     asked_open = bool(re.search(r"\b(?:open|go to|show|take me|visit)\b", text, re.I))
     if n and (offered or (asked_open and " " in said)):
         i = _NTH[n.group(1)]

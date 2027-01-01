@@ -1,7 +1,8 @@
-"""Showing him off to friends and family, and not wasting tokens or his patience."""
+"""Showing him off to friends and family."""
 import pytest
-
 from brain import demo, lean
+from brain import demo, llm
+from tools import controls, pilot, webpage
 
 
 @pytest.fixture(autouse=True)
@@ -22,19 +23,19 @@ def say(text, reply="Done, sir.", used=()):
     return "".join(p for k, p in demo.turn(text, answer) if k == "token"), got
 
 
-@pytest.mark.parametrize("said", [
-    "Let me show off to my friends", "let me show", "Please show off in front of my family", "Jarvis, let me show you off to my mom and dad",
-    "I want to show you off", "Let me show you to my friends", "Show my family what you can do", "Start the demo", "demo mode", "Impress my friends",
-    "Introduce yourself to my family.", "Let me show off."])
-def test_it_starts(said):
-    assert demo.starts(said)
+def test_it_starts():
+    for said in [
+        "Let me show off to my friends", "let me show", "Please show off in front of my family", "Jarvis, let me show you off to my mom and dad",
+        "I want to show you off", "Let me show you to my friends", "Show my family what you can do", "Start the demo", "demo mode", "Impress my friends",
+        "Introduce yourself to my family.", "Let me show off."]:
+        assert demo.starts(said)
 
 
-@pytest.mark.parametrize("said", [
-    "How do I show off my project to my class?", "Show me the news", "Let me show you the error", "Show the desktop", "Tell me a joke",
-    "Don't show off", "I want to show off my project at the expo", "What is a demo?", "Play the next show"])
-def test_it_does_not_start(said):
-    assert not demo.starts(said)
+def test_it_does_not_start():
+    for said in [
+        "How do I show off my project to my class?", "Show me the news", "Let me show you the error", "Show the desktop", "Tell me a joke",
+        "Don't show off", "I want to show off my project at the expo", "What is a demo?", "Play the next show"]:
+        assert not demo.starts(said)
 
 
 def test_a_whole_show():
@@ -217,9 +218,33 @@ def test_a_joke_on_the_subject_he_named():
         assert comedy.about(plain) == "", plain
 
 
-def test_ways_of_asking_for_a_joke():
-    from brain import comedy
-    for said in ("DC joke please", "a penguin joke", "I want a football joke", "Joke about engineers", "I'm bored, tell me a joke"):
-        assert comedy.asked(said), said
-    for said in ("That was a joke", "Was that a joke?", "no more jokes", "He laughed at the joke I told him yesterday"):
-        assert not comedy.asked(said), said
+@pytest.fixture
+def show(monkeypatch):
+    did = []
+    monkeypatch.setattr("tools.files._start_app", lambda n: ("Calculator", "calc"))     # the list of apps loads in a thread, and this file has none
+    monkeypatch.setattr(demo, "_lights_here", lambda: False)
+    monkeypatch.setattr(demo, "_volume", lambda to=None: did.append(("volume back", to)) or 0.6)
+    monkeypatch.setattr(webpage, "reply", lambda w: did.append("page") or "Opening it, sir.")
+    monkeypatch.setattr(pilot, "fly", lambda j: did.append("pilot") or "The result is 1200.")
+    monkeypatch.setattr(controls, "reply", lambda w: did.append("controls") or "The volume is at 40 percent, sir.")
+    say = lambda t: "".join(p for k, p in llm.stream_final(t, []) if k == "token")
+    say("Let me show you off to my friends")
+    yield say, did
+    demo._on.update(at=0.0, left=[], script=False, volume=None)
+
+
+def test_the_new_lines_really_run(show):
+    say, did = show
+    assert "glowing cursor" in say("On the laptop, use Calculator to work out 48 times 25")
+    say("Open the Wikipedia page about J R R Tolkien")
+    say("Set the laptop volume to 40 percent")
+    assert [d for d in did if isinstance(d, str)] == ["pilot", "page", "controls"]
+    assert demo._on["volume"] == 0.6 and not demo.scripted()
+
+
+def test_a_guest_cannot_use_them_in_his_own_words(show, providers):
+    say, did = show
+    for t in ("Use Notepad to write a rude word", "Set the laptop volume to 100 percent please now", "Shut down the laptop", "read my clipboard"):
+        demo._on["left"] = [s for s in demo.STEPS if s[0] == "Tell me a joke"]
+        say(t)
+    assert not [d for d in did if d in ("pilot", "controls")]
